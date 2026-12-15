@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  test:
+    name: SBCL (${{ matrix.os }} · ${{ matrix.io }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        io: [native, portable]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SBCL (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sbcl
+
+      - name: Install SBCL (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sbcl
+
+      - name: Verify zero-dependency load of :tagsmith
+        shell: bash
+        run: |
+          args=(--noinform --non-interactive --eval '(require :asdf)')
+          if [ "${{ matrix.io }}" = "portable" ]; then
+            args+=(--eval '(pushnew :tagsmith-portable-io *features*)')
+          fi
+          args+=(
+            --eval '(asdf:load-asd (truename "tagsmith.asd"))'
+            --eval '(asdf:load-system :tagsmith :force t)'
+          )
+          sbcl "${args[@]}"
+
+      - name: Install Quicklisp (for test dependencies FiveAM and Flexi Streams)
+        run: |
+          curl -fsSL https://beta.quicklisp.org/quicklisp.lisp -o /tmp/quicklisp.lisp
+          sbcl --noinform --non-interactive \
+            --load /tmp/quicklisp.lisp \
+            --eval '(quicklisp-quickstart:install)' \
+            --eval '(ql:quickload (list :fiveam :flexi-streams))'
+
+      - name: Run test suite
+        shell: bash
+        run: |
+          args=(--noinform --non-interactive --load "$HOME/quicklisp/setup.lisp")
+          if [ "${{ matrix.io }}" = "portable" ]; then
+            args+=(--eval '(pushnew :tagsmith-portable-io *features*)')
+          fi
+          args+=(
+            --eval '(asdf:load-asd (truename "tagsmith.asd"))'
+            --eval '(asdf:load-system :tagsmith :force t)'
+            --eval '(asdf:test-system :tagsmith)'
+          )
+          sbcl "${args[@]}"
