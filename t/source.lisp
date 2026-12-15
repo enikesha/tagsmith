@@ -1,0 +1,45 @@
+(in-package #:tagsmith/tests)
+(in-suite tagsmith)
+
+(test unicode-decoding
+  (flet ((codes (encoding &rest bytes)
+           (let ((octets (apply #'octets bytes)))
+             (map 'list #'char-code (tagsmith::decode-text octets 0 (length octets) encoding)))))
+    (let ((note (if (= char-code-limit #x10000) '(#xd83c #xdfb5) '(#x1f3b5))))
+      (is (equal note (codes :utf-8 #xf0 #x9f #x8e #xb5)))
+      (is (equal note (codes :utf-16be #xd8 #x3c #xdf #xb5)))
+      (is (equal note (codes :utf-16 #xff #xfe #x3c #xd8 #xb5 #xdf))))
+    (is (equal '(#x41) (codes :utf-16 #xfe #xff 0 #x41 #x7f)))
+    (is (equal '(#xfffd #x41) (codes :utf-16be #xd8 0 0 #x41)))
+    (is (equal '(#xfffd #x41) (codes :utf-16le 0 #xdc #x41 0)))
+    (is (equal '(#xfffd #xfffd #xfffd) (codes :utf-16be #xfd #xd0 #xff #xff #xd8 #x3f #xdf #xfe)))
+    (is (equal '(#xfdd0 #xffff) (codes :utf-8 #xef #xb7 #x90 #xef #xbf #xbf)))
+    (is (equal '(#xfffd #x41 #xfffd) (codes :utf-8 #xe2 #x82 #x41 #xe2 #x82)))
+    (is (equal '(#xfffd #xfffd #xfffd) (codes :utf-8 #xed #xa0 #x80)))
+    (is (equal '(#xfffd #xfffd #xfffd #xfffd) (codes :utf-8 #xf4 #x90 #x80 #x80)))
+    (is (equal '(#x61 #xe9 #x0 #xff) (codes :latin-1 #x61 #xe9 0 #xff)))))
+
+(test utf-8-encoding
+  (let ((bytes (octets #x41 #xc3 #xa9 #xe5 #x9b #xbd #xf0 #x9f #x8e #xb5)))
+    (is (equalp (subseq bytes 0 6) (tagsmith::encode-utf-8 "Aé国")))
+    (is (equalp bytes (tagsmith::encode-utf-8 (tagsmith::decode-text bytes 0 (length bytes) :utf-8))))
+    (is (equalp (octets 0) (tagsmith::encode-utf-8 (string (code-char 0))))))
+  (let ((surrogate (code-char #xd800)))
+    (when surrogate
+      (is (null (tagsmith::encode-utf-8 (string surrogate)))))))
+
+(test buffered-source
+  (let ((bytes (make-array 400000 :element-type '(unsigned-byte 8))))
+    (loop for i below (length bytes) do (setf (aref bytes i) (mod i 251)))
+    (with-temporary-file (path bytes)
+      (tagsmith::with-source (source path)
+        (is (= (length bytes) (tagsmith::source-size source)))
+        (dolist (range '((0 8) (5 15) (16383 25) (16410 17000) (50100 300000) (0 1) (399990 10)))
+          (destructuring-bind (start size) range
+            (is (equalp (subseq bytes start (+ start size))
+                        (tagsmith::read-octets source start size)))))
+        (is (equalp (subseq bytes 399993) (tagsmith::read-octets source 399993 20 :partial t)))
+        (is (zerop (length (tagsmith::read-octets source 400001 2 :partial t))))
+        (signals tagsmith:malformed-file (tagsmith::read-octets source 399993 20))
+        (signals tagsmith:malformed-file (tagsmith::read-source-range source 399993 20)))
+      (signals file-error (read-audio-file (make-pathname :type "missing" :defaults path))))))

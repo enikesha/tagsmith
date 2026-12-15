@@ -1,0 +1,220 @@
+;;; Apple CAF (Core Audio Format 1.0) Information ('info') chunk tag mappings, strict parser,
+;;; and record-level editor.
+(in-package #:tagsmith)
+
+(defparameter +caf-info-read-keys+
+  '(("title" . "TITLE")
+    ("artist" . "ARTIST")
+    ("album" . "ALBUM")
+    ("album artist" . "ALBUMARTIST")
+    ("album_artist" . "ALBUMARTIST")
+    ("albumartist" . "ALBUMARTIST")
+    ("track number" . "TRACKNUMBER")
+    ("track" . "TRACKNUMBER")
+    ("disc number" . "DISCNUMBER")
+    ("disc" . "DISCNUMBER")
+    ("year" . "DATE")
+    ("date" . "DATE")
+    ("recorded date" . "DATE")
+    ("genre" . "GENRE")
+    ("comments" . "COMMENT")
+    ("comment" . "COMMENT")
+    ("copyright" . "COPYRIGHT")
+    ("composer" . "COMPOSER")
+    ("encoding application" . "ENCODEDBY")
+    ("encoder" . "ENCODEDBY")
+    ("encodedby" . "ENCODEDBY")
+    ("tempo" . "BPM")
+    ("bpm" . "BPM")
+    ("key signature" . "INITIALKEY")
+    ("initialkey" . "INITIALKEY")
+    ("lyricist" . "LYRICIST")
+    ("sub title" . "SUBTITLE")
+    ("subtitle" . "SUBTITLE")
+    ("publisher" . "LABEL")
+    ("label" . "LABEL")
+    ("isrc" . "ISRC")
+    ("grouping" . "GROUPING"))
+  "Case-insensitive CAF info chunk keys mapped to canonical TagLib property names.")
+
+(defparameter +caf-info-write-keys+
+  '(("TITLE" . "title")
+    ("ARTIST" . "artist")
+    ("ALBUM" . "album")
+    ("ALBUMARTIST" . "album artist")
+    ("TRACKNUMBER" . "track number")
+    ("DISCNUMBER" . "disc number")
+    ("DATE" . "year")
+    ("GENRE" . "genre")
+    ("COMMENT" . "comments")
+    ("COPYRIGHT" . "copyright")
+    ("COMPOSER" . "composer")
+    ("ENCODEDBY" . "encoding application")
+    ("BPM" . "tempo")
+    ("INITIALKEY" . "key signature")
+    ("LYRICIST" . "lyricist")
+    ("SUBTITLE" . "sub title")
+    ("LABEL" . "publisher")
+    ("ISRC" . "isrc")
+    ("GROUPING" . "grouping"))
+  "Canonical CAF info chunk keys for writing standard properties.")
+
+(defun caf-info-canonical-key (raw-key)
+  "Map a raw CAF info key string to its canonical uppercase TagLib property key."
+  (when (and raw-key (plusp (length raw-key)))
+    (or (cdr (assoc (string-downcase raw-key) +caf-info-read-keys+ :test #'string=))
+        (string-upcase raw-key))))
+
+(defun caf-info-write-key (key)
+  "Return the CAF info key string used to write canonical KEY, or NIL if KEY cannot round-trip."
+  (or (cdr (assoc key +caf-info-write-keys+ :test #'string=))
+      (and (writable-tag-value-p key)
+           (encode-utf-8 key)
+           (string= key (caf-info-canonical-key key))
+           key)))
+
+(defun caf-info-representable-p (key values)
+  "Whether (KEY . VALUES) can be stored losslessly as a single CAF info entry."
+  (and (= (length values) 1)
+       (caf-info-write-key key)
+       (writable-tag-value-p (first values))
+       (encode-utf-8 (first values))
+       t))
+
+(defstruct caf-info-record
+  raw-key-octets
+  raw-value-octets
+  key
+  value)
+
+(defun parse-caf-info-octets (octets &key strict)
+  "Parse a CAF 'info' chunk body OCTETS into a list of CAF-INFO-RECORDs."
+  (let ((len (length octets)))
+    (when (< len 4)
+      (if strict
+          (malformed "Truncated CAF info chunk")
+          (return-from parse-caf-info-octets nil)))
+    (let ((count (u32be octets 0))
+          (offset 4)
+          (records nil))
+      (dotimes (i count)
+        (let ((key-nul (position 0 octets :start offset :end len)))
+          (unless key-nul
+            (if strict
+                (malformed "Unterminated key in CAF info chunk at entry ~D" i)
+                (return)))
+          (let* ((val-start (1+ key-nul))
+                 (val-nul (position 0 octets :start val-start :end len)))
+            (unless val-nul
+              (if strict
+                  (malformed "Unterminated value in CAF info chunk at entry ~D" i)
+                  (return)))
+            (let* ((raw-k (subseq octets offset key-nul))
+                   (raw-v (subseq octets val-start val-nul))
+                   (k-str (decode-text raw-k 0 (length raw-k) :utf-8))
+                   (v-str (decode-text raw-v 0 (length raw-v) :utf-8)))
+              (push (make-caf-info-record
+                     :raw-key-octets raw-k
+                     :raw-value-octets raw-v
+                     :key (caf-info-canonical-key k-str)
+                     :value v-str)
+                    records))
+            (setf offset (1+ val-nul)))))
+      (when (and strict (< offset len))
+        (loop for i from offset below len
+              unless (zerop (aref octets i))
+                do (malformed "Trailing non-zero bytes after CAF info chunk entries")))
+      (nreverse records))))
+
+(defun read-caf-info-tags (octets)
+  "Read a CAF 'info' chunk body OCTETS into a property-map alist."
+  (let ((tags nil))
+    (dolist (rec (parse-caf-info-octets octets))
+      (let ((k (caf-info-record-key rec))
+            (v (caf-info-record-value rec)))
+        (when (and k (plusp (length v)))
+          (setf tags (add-tag tags k v)))))
+    (finish-tags tags)))
+
+(defun caf-chunk-bytes (id body)
+  "Wrap BODY octets in a 12-byte CAF chunk header (4-byte ID + 8-byte signed big-endian size)."
+  (let* ((size (length body))
+         (out (make-array (+ 12 size) :element-type '(unsigned-byte 8))))
+    (dotimes (i 4) (setf (aref out i) (char-code (char id i))))
+    (store-s64be out 4 size)
+    (replace out body :start1 12)
+    out))
+
+(defun encode-caf-info-records (pairs)
+  "Encode PAIRS (list of (raw-key-octets . raw-value-octets)) into a complete CAF 'info' chunk."
+  (let ((count (length pairs))
+        (parts nil)
+        (header (make-array 4 :element-type '(unsigned-byte 8)))
+        (nul (make-array 1 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (store-u32be header 0 count)
+    (push header parts)
+    (dolist (pair pairs)
+      (push (car pair) parts)
+      (push nul parts)
+      (push (cdr pair) parts)
+      (push nul parts))
+    (caf-chunk-bytes "info" (concatenate-octets (nreverse parts)))))
+
+(defun caf-info-has-key-p (records key)
+  (some (lambda (rec) (equal (caf-info-record-key rec) key)) records))
+
+(defun caf-info-key-satisfied-p (records key values)
+  "Whether RECORDS already store exactly VALUES for KEY with no duplicate or empty entries."
+  (let ((matches (remove key records :key #'caf-info-record-key :test-not #'equal)))
+    (if (null values)
+        (null matches)
+        (and (= (length matches) 1)
+             (= (length values) 1)
+             (equal (caf-info-record-value (first matches)) (first values))))))
+
+(defun edit-caf-info-records (records patch &optional additions)
+  "Apply PATCH (each entry has NIL or a single representable value) and ADDITIONS to RECORDS.
+Returns (values changed-p chunk-bytes-or-nil); NIL bytes with CHANGED-P T means delete the chunk."
+  (let ((targets (make-hash-table :test 'equal))
+        (changed nil))
+    (dolist (entry patch)
+      (let ((key (car entry)) (values (cdr entry)))
+        (when (or (caf-info-has-key-p records key)
+                  (assoc key additions :test #'equal))
+          (unless (caf-info-key-satisfied-p records key values)
+            (setf changed t))
+          (setf (gethash key targets) values))))
+    (dolist (entry additions)
+      (let ((key (car entry)) (values (cdr entry)))
+        (unless (nth-value 1 (gethash key targets))
+          (setf changed t
+                (gethash key targets) values))))
+    (unless changed
+      (return-from edit-caf-info-records (values nil nil)))
+    (let ((emitted (make-hash-table :test 'equal))
+          (pairs nil))
+      (dolist (rec records)
+        (let ((key (caf-info-record-key rec)))
+          (multiple-value-bind (new-values targeted-p)
+              (and key (gethash key targets))
+            (cond
+              ((not targeted-p)
+               (push (cons (caf-info-record-raw-key-octets rec)
+                           (caf-info-record-raw-value-octets rec))
+                     pairs))
+              ((and new-values (not (gethash key emitted)))
+               (setf (gethash key emitted) t)
+               (push (cons (caf-info-record-raw-key-octets rec)
+                           (encode-utf-8 (first new-values)))
+                     pairs))))))
+      (dolist (entry additions)
+        (let ((key (car entry)) (values (cdr entry)))
+          (when (and values (not (gethash key emitted)))
+            (setf (gethash key emitted) t)
+            (push (cons (encode-utf-8 (caf-info-write-key key))
+                        (encode-utf-8 (first values)))
+                  pairs))))
+      (setf pairs (nreverse pairs))
+      (if (null pairs)
+          (values t nil)
+          (values t (encode-caf-info-records pairs))))))

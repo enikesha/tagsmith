@@ -1,0 +1,71 @@
+(in-package #:tagsmith)
+
+(defconstant +ogg-page-header-size+ 27)
+
+(defparameter *ogg-crc-table*
+  (let ((table (make-array 256 :element-type '(unsigned-byte 32))))
+    (dotimes (i 256 table)
+      (let ((crc (ash i 24)))
+        (dotimes (bit 8)
+          (setf crc (logand #xffffffff
+                           (logxor (ash crc 1) (if (logbitp 31 crc) #x04c11db7 0)))))
+        (setf (aref table i) crc)))))
+
+(defun ogg-crc (bytes)
+  (let ((crc 0))
+    (loop for i below (length bytes)
+          for byte = (if (<= 22 i 25) 0 (aref bytes i))
+          do (setf crc (logxor (logand #xffffffff (ash crc 8))
+                              (aref *ogg-crc-table* (logxor (ash crc -24) byte)))))
+    crc))
+
+(defun read-ogg-page (source offset)
+  (let* ((header (read-octets source offset +ogg-page-header-size+))
+         (count (aref header 26))
+         (laces (read-octets source (+ offset +ogg-page-header-size+) count))
+         (size (+ +ogg-page-header-size+ count (reduce #'+ laces)))
+         (bytes (read-octets source offset size)))
+    (unless (and (octets-equal-p header 0 "OggS") (zerop (aref header 4))
+                 (zerop (logand (aref header 5) #xf8)))
+      (malformed "Invalid Ogg page header at ~D" offset))
+    (unless (= (u32le header 22) (ogg-crc bytes))
+      (malformed "Invalid Ogg checksum at ~D" offset))
+    bytes))
+
+(defun ogg-page-laces (page)
+  (subseq page 27 (+ 27 (aref page 26))))
+
+(defun ogg-page-data (page)
+  (subseq page (+ 27 (aref page 26))))
+
+(defun ogg-page-with-sequence (page sequence)
+  (store-u32le page 18 (logand sequence #xffffffff))
+  (store-u32le page 22 (ogg-crc page)))
+
+(defun make-ogg-page (serial sequence flags granule laces data &optional (start 0) (end (length data)))
+  (let ((page (make-array (+ 27 (length laces) (- end start))
+                          :element-type '(unsigned-byte 8) :initial-element 0)))
+    (replace page #(79 103 103 83))
+    (setf (aref page 5) flags (aref page 26) (length laces))
+    (dotimes (i 8) (setf (aref page (+ 6 i)) (ldb (byte 8 (* i 8)) granule)))
+    (store-u32le page 14 serial)
+    (replace page laces :start1 27)
+    (replace page data :start1 (+ 27 (length laces)) :start2 start :end2 end)
+    (ogg-page-with-sequence page sequence)))
+
+(defun ogg-packet-pages (packet serial sequence &key bos eos)
+  (let* ((count (1+ (floor (length packet) 255)))
+         (laces (make-array count :element-type '(unsigned-byte 8) :initial-element 255))
+         (at 0))
+    (setf (aref laces (1- count)) (mod (length packet) 255))
+    (loop for start from 0 below count by 255
+          for end = (min count (+ start 255))
+          for table = (subseq laces start end)
+          for size = (reduce #'+ table)
+          for last-p = (= end count)
+          collect (make-ogg-page serial sequence
+                                (logior (if (zerop start) (if bos 2 0) 1)
+                                        (if (and last-p eos) 4 0))
+                                (if last-p 0 #xffffffffffffffff)
+                                table packet at (+ at size))
+          do (incf at size) (incf sequence))))

@@ -1,0 +1,15 @@
+.DS_Store
+*~
+#*#
+*.bak
+*.orig
+*.fasl
+*.fas
+*.lx64fsl
+*.dx64fsl
+*.abcl
+*.lib
+*.so
+*.dylib
+__pycache__/
+*.pyc

@@ -1,0 +1,75 @@
+(require :asdf)
+(asdf:load-asd (truename (merge-pathnames "../tagsmith.asd" *load-truename*)))
+(asdf:load-system :tagsmith)
+
+(defun frames-start (path)
+  (tagsmith::with-source (source path)
+    (multiple-value-bind (file stream-start) (tagsmith::read-audio-source source path)
+      (unless (and file (eq (tagsmith:audio-file-container file) :flac))
+        (error "Not a native FLAC file: ~A" path))
+      (tagsmith::flac-write-layout-frames-start (tagsmith::validate-flac-write-layout source stream-start)))))
+
+(defun same-flac-frames-p (before after)
+  (let ((a-offset (frames-start before)) (b-offset (frames-start after))
+        (a-buffer (make-array 65536 :element-type '(unsigned-byte 8)))
+        (b-buffer (make-array 65536 :element-type '(unsigned-byte 8))))
+    (with-open-file (a before :element-type '(unsigned-byte 8))
+      (with-open-file (b after :element-type '(unsigned-byte 8))
+        (file-position a a-offset)
+        (file-position b b-offset)
+        (loop for a-count = (read-sequence a-buffer a)
+              for b-count = (read-sequence b-buffer b)
+              unless (and (= a-count b-count)
+                          (not (mismatch a-buffer b-buffer :end1 a-count :end2 b-count)))
+                return nil
+              when (zerop a-count) return t)))))
+
+(defun decoded-hash (path)
+  (uiop:run-program (list "ffmpeg" "-nostdin" "-v" "error" "-i" (namestring path) "-map" "0:a:0"
+                          "-c:a" "pcm_s32le" "-f" "hash" "-hash" "sha256" "-")
+                    :output :string :error-output *error-output*))
+
+(defun probe-flac-write (path)
+  (let* ((dir (uiop:ensure-directory-pathname
+                (string-right-trim '(#\Newline)
+                  (uiop:run-program (list "mktemp" "-d"
+                                         (namestring (merge-pathnames "tagsmith-probe-XXXXXX"
+                                                                      (uiop:temporary-directory))))
+                                    :output :string))))
+         (copy (merge-pathnames "copy.flac" dir))
+         (key "TAGSMITH_WRITE_PROBE")
+         (values '("Test 日本語" "Second value")))
+    (unwind-protect
+         (progn
+           (uiop:copy-file path copy)
+           (when (equal values (tagsmith:tag-values (tagsmith:read-audio-file copy) key))
+             (error "Probe tag is already present in ~A" path))
+           (let* ((alloc-start #+sbcl (sb-ext:get-bytes-consed) #-sbcl nil)
+                  (time-start (get-internal-real-time)))
+             (multiple-value-bind (file changed)
+                 (tagsmith:update-tags copy (list (cons key values)))
+               (let ((ms (* 1000.0 (/ (- (get-internal-real-time) time-start)
+                                     internal-time-units-per-second)))
+                     (allocated (and alloc-start #+sbcl (- (sb-ext:get-bytes-consed) alloc-start)))
+                     (scratch (with-open-file (in copy :element-type '(unsigned-byte 8))
+                                (file-length in))))
+                 (unless (and changed (equal values (tagsmith:tag-values file key)))
+                   (error "Probe did not publish the requested values on a copy of ~A" path))
+                 (uiop:run-program (list "flac" "-ts" (namestring copy)) :error-output *error-output*)
+                 (let ((external (uiop:run-program
+                                  (list "metaflac" (concatenate 'string "--show-tag=" key)
+                                        (namestring copy))
+                                  :output :lines :error-output *error-output*)))
+                   (unless (equal external (mapcar (lambda (value) (format nil "~A=~A" key value)) values))
+                     (error "metaflac disagrees on the new tag in a copy of ~A: ~S" path external)))
+                 (unless (and (same-flac-frames-p path copy)
+                              (string= (decoded-hash path) (decoded-hash copy)))
+                   (error "Audio changed in a copy of ~A" path))
+                 (format t "~A: ~,2F ms, ~D bytes replacement~@[, ~D bytes Lisp allocations~]~%"
+                         path ms scratch allocated)))))
+      (uiop:delete-directory-tree dir :validate t))))
+
+(let ((paths (uiop:command-line-arguments)))
+  (unless paths (error "Provide one or more native FLAC files"))
+  (dolist (path paths)
+    (probe-flac-write (truename path))))
