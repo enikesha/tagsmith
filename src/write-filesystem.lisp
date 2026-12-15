@@ -5,18 +5,13 @@
 (defun update-checkpoint (stage candidate)
   (when *tag-update-checkpoint* (funcall *tag-update-checkpoint* stage candidate)))
 
-(defun update-file-length (stream path)
-  (or (file-length stream)
-      (error 'simple-file-error :pathname path :format-control "No file length for ~A"
-                                :format-arguments (list path))))
-
 (defun update-source-observation (path length)
   (list (truename path) (file-write-date path) length))
 
 (defun check-update-source (path expected)
   (let ((observed (handler-case
-                      (with-open-file (in path :element-type '(unsigned-byte 8))
-                        (update-source-observation path (update-file-length in path)))
+                      (with-source (source path)
+                        (update-source-observation path (source-size source)))
                     (file-error () nil))))
     (unless (equal expected observed)
       (update-conflict "The source changed while preparing a tag update"))))
@@ -37,7 +32,7 @@
          (loop with end = (source-range-end segment)
                for offset from (source-range-start segment) below end by (length buffer)
                for length = (min (length buffer) (- end offset))
-               do (read-stream-range-into source offset buffer length)
+               do (source-octets-into source offset buffer length)
                   (write-sequence buffer output :end length)))))))
 
 (defun stage-tag-update (path source segments remember-candidate)
@@ -63,14 +58,12 @@
       (error 'simple-file-error :pathname path :format-control "A path cannot contain a NUL"))
     (unwind-protect
          (let ((snapshot
-                 (with-open-file (in path :element-type '(unsigned-byte 8))
-                   (let ((length (update-file-length in path)))
-                     (setf observation (update-source-observation path length))
-                     (let ((source (make-source in length :range-reader #'read-stream-range)))
-                       (funcall update source
-                                (lambda (segments)
-                                  (stage-tag-update path source segments
-                                                    (lambda (temp) (setf candidate temp))))))))))
+                 (with-source (source path)
+                   (setf observation (update-source-observation path (source-size source)))
+                   (funcall update source
+                            (lambda (segments)
+                              (stage-tag-update path source segments
+                                                (lambda (temp) (setf candidate temp))))))))
            (when candidate (update-checkpoint :rename candidate))
            (check-update-source path observation)
            (when candidate

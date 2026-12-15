@@ -56,13 +56,21 @@
        (string= key (string-upcase key))))
 
 (defun vorbis-property-changes (body patch &optional (start 0) (end (length body)) existing-only)
-  (let ((keys nil))
+  (let ((keys nil)
+        (tags nil)
+        (wanted (make-hash-table :test 'equal)))
+    (dolist (entry patch)
+      (setf (gethash (car entry) wanted) t))
     (walk-vorbis-fields
      body (lambda (offset next)
             (let ((equals (position #x3d body :start (+ offset 4) :end next)))
-              (when equals (push (vorbis-field-key body (+ offset 4) equals) keys))))
+              (when equals
+                (let ((key (vorbis-field-key body (+ offset 4) equals)))
+                  (push key keys)
+                  (when (gethash key wanted)
+                    (setf tags (add-tag tags key (decode-text body (1+ equals) next :utf-8))))))))
      start end)
-    (property-patch-changes (read-vorbis-comment body start end)
+    (property-patch-changes (finish-tags tags)
                             (if existing-only
                                 (remove-if-not (lambda (entry) (member (car entry) keys :test #'equal)) patch)
                                 patch)

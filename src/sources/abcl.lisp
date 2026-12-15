@@ -27,6 +27,10 @@
 (defun close-source (source)
   (java:jcall *channel-close* (source-handle source)))
 
+(defun read-source-range-into (source offset buffer length)
+  (replace buffer (read-source-range source offset length) :end1 length)
+  buffer)
+
 (defun read-source-range (source offset length)
   (let* ((channel (source-handle source))
          (buffer (java:jstatic *buffer-allocate* nil length))

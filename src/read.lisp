@@ -155,7 +155,8 @@ embedded picture payloads are loaded into PICTURE-DATA so READ-PICTURE-DATA work
                                                 (subseq vec (+ start offset) (+ start offset length))))))
       (when (and (zerop start) (= stop len))
         (setf (source-window source) vec
-              (source-window-start source) 0))
+              (source-window-start source) 0
+              (source-window-length source) len))
       (with-audio-read-errors (nil)
         (let ((file (read-audio-source source nil)))
           (when (and file load-pictures)

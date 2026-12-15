@@ -108,8 +108,14 @@ Otherwise they stay unpadded, for the padding of an enclosing container to make 
 
 (defun find-atom (source parent &rest path)
   "The first atom down PATH, a list of types, from PARENT."
-  (if (null path)
-      parent
-      (let ((child (find (first path) (child-atoms source parent) :key #'atom-type :test #'string=)))
-        (and child (apply #'find-atom source child (rest path))))))
+  (let ((current parent))
+    (dolist (target path current)
+      (let* ((skip (if (full-box-meta-p source current) 4 0))
+             (found (loop for offset = (+ (atom-content-start current) skip) then (atom-end child)
+                          for child = (read-atom source offset (atom-end current))
+                          while child
+                          when (string= (atom-type child) target)
+                            return child)))
+        (unless found (return nil))
+        (setf current found)))))
 

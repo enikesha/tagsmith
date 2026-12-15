@@ -14,5 +14,8 @@
 (defun close-source (source)
   (close (source-handle source)))
 
+(defun read-source-range-into (source offset buffer length)
+  (read-stream-range-into source offset buffer length))
+
 (defun read-source-range (source offset length)
   (read-stream-range source offset length))

@@ -56,13 +56,14 @@
 
 (defun wavpack-stream-end (source start end)
   "Where the run of WavPack blocks from START ends. Signals MALFORMED-FILE for one that passes END."
-  (loop with offset = start
-        while (<= (+ offset 32) end)
-        do (let* ((header (read-octets source offset 32))
-                  (size (+ 8 (u32le header 4))))
-             (unless (octets-equal-p header 0 "wvpk") (return offset))
-             (unless (and (>= size 32) (evenp size) (<= #x402 (u16le header 8) #x410))
-               (malformed "Invalid WavPack block header at ~D" offset))
-             (when (> size (- end offset)) (malformed "Truncated WavPack block at ~D" offset))
-             (incf offset size))
-        finally (return offset)))
+  (let ((header (make-array 32 :element-type '(unsigned-byte 8))))
+    (loop with offset = start
+          while (<= (+ offset 32) end)
+          do (source-octets-into source offset header 32)
+             (let ((size (+ 8 (u32le header 4))))
+               (unless (octets-equal-p header 0 "wvpk") (return offset))
+               (unless (and (>= size 32) (evenp size) (<= #x402 (u16le header 8) #x410))
+                 (malformed "Invalid WavPack block header at ~D" offset))
+               (when (> size (- end offset)) (malformed "Truncated WavPack block at ~D" offset))
+               (incf offset size))
+          finally (return offset))))

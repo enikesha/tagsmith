@@ -96,9 +96,9 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
     (and hdlr (>= (atom-content-size hdlr) 12)
          (octets-equal-p (read-octets source (atom-content-start hdlr) 12) 8 "soun"))))
 
-(defun read-mp4-audio (source moov file)
+(defun read-mp4-audio (source moov file &optional (moov-children (child-atoms source moov)))
   (let ((trak (find-if (lambda (atom) (and (string= (atom-type atom) "trak") (sound-track-p source atom)))
-                       (child-atoms source moov))))
+                       moov-children)))
     (when trak
       (let ((mdhd (find-atom source trak "mdia" "mdhd"))
             (stsd (find-atom source trak "mdia" "minf" "stbl" "stsd")))
@@ -107,8 +107,9 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
           (let ((entry (first (child-atoms source stsd :skip 8))))
             (when entry (read-sample-entry source entry file))))))
     (unless (audio-file-duration file)
-      (let ((mvhd (find-atom source moov "mvhd")))
-        (when mvhd (setf (audio-file-duration file) (read-media-header source mvhd)))))))
+      (let ((mvhd (find "mvhd" moov-children :key #'atom-type :test #'string=)))
+        (when mvhd (setf (audio-file-duration file) (read-media-header source mvhd)))))
+    trak))
 
 ;;; Chapters (QuickTime tref/chap text tracks and Nero moov/udta/chpl)
 
@@ -143,11 +144,11 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
                        (decode-text octets 2 end :utf-8)))))
           (when (plusp (length text)) text))))))
 
-(defun read-mp4-chap-track-chapters (source moov)
+(defun read-mp4-chap-track-chapters (source moov &optional (moov-children (child-atoms source moov))
+                                                   sound-trak)
   "Read QuickTime chapter text track referenced by tref/chap on the audio track."
-  (let* ((traks (remove-if-not (lambda (a) (string= (atom-type a) "trak"))
-                               (child-atoms source moov)))
-         (sound-trak (find-if (lambda (tr) (sound-track-p source tr)) traks))
+  (let* ((traks (remove-if-not (lambda (a) (string= (atom-type a) "trak")) moov-children))
+         (sound-trak (or sound-trak (find-if (lambda (tr) (sound-track-p source tr)) traks)))
          (chap-ref (and sound-trak (find-atom source sound-trak "tref" "chap"))))
     (unless (and chap-ref (>= (atom-content-size chap-ref) 4))
       (return-from read-mp4-chap-track-chapters nil))
@@ -246,9 +247,9 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
                             (incf s-idx)))))
                     (nreverse chapters)))))))))))
 
-(defun read-mp4-chpl-chapters (source moov duration)
+(defun read-mp4-chpl-chapters (source moov duration &optional (moov-children (child-atoms source moov)))
   "Read Nero chapter list (moov/udta/chpl) into CHAPTER structs."
-  (let ((chpl (loop for child in (child-atoms source moov)
+  (let ((chpl (loop for child in moov-children
                     thereis (and (string= (atom-type child) "udta")
                                  (find-atom source child "chpl")))))
     (when (and chpl (>= (atom-content-size chpl) 8))
@@ -290,8 +291,8 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
 
 ;;; Tags
 
-(defun mp4-metadata-regions (source parent)
-  (loop for child in (child-atoms source parent)
+(defun mp4-metadata-regions (source parent &optional (children (child-atoms source parent)))
+  (loop for child in children
         append (cond ((string= (atom-type child) "ilst") (list child))
                      ((member (atom-type child) '("moov" "udta" "trak" "meta") :test #'equal)
                       (mp4-metadata-regions source child)))))
@@ -304,17 +305,18 @@ bit rate, and the sample rate and channels of the AudioSpecificConfig."
          (moov (find "moov" atoms :key #'atom-type :test #'string=))
          (mdat (find "mdat" atoms :key #'atom-type :test #'string=)))
     (unless moov (malformed "no moov atom"))
-    (read-mp4-audio source moov file)
-    (let ((duration (audio-file-duration file)))
+    (let* ((moov-children (child-atoms source moov))
+           (sound-trak (read-mp4-audio source moov file moov-children))
+           (duration (audio-file-duration file)))
       (when (and mdat (not (audio-file-bit-rate file)) duration (plusp duration))
         (setf (audio-file-bit-rate file) (round (* 8 (atom-content-size mdat)) duration)))
-      (let ((chapters (or (read-mp4-chap-track-chapters source moov)
-                          (read-mp4-chpl-chapters source moov duration))))
-        (when chapters (setf (audio-file-chapters file) chapters))))
-    (let ((tags nil) (pictures nil))
-      (dolist (ilst (mp4-metadata-regions source moov))
-        (multiple-value-bind (found artwork) (read-ilst source ilst)
-          (setf tags (merge-tag-sets tags found)
-                pictures (append pictures artwork))))
-      (setf (audio-file-encoder file) (first (cdr (assoc "ENCODEDBY" tags :test #'equal))))
-      (values tags pictures))))
+      (let ((chapters (or (read-mp4-chap-track-chapters source moov moov-children sound-trak)
+                          (read-mp4-chpl-chapters source moov duration moov-children))))
+        (when chapters (setf (audio-file-chapters file) chapters)))
+      (let ((tags nil) (pictures nil))
+        (dolist (ilst (mp4-metadata-regions source moov moov-children))
+          (multiple-value-bind (found artwork) (read-ilst source ilst)
+            (setf tags (merge-tag-sets tags found)
+                  pictures (append pictures artwork))))
+        (setf (audio-file-encoder file) (first (cdr (assoc "ENCODEDBY" tags :test #'equal))))
+        (values tags pictures)))))
