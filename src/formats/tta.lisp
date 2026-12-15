@@ -74,6 +74,7 @@
             (when (< stream-end audio-end)
               (unsupported-update "Unrecognized data lies between TTA1 audio and its trailing tags"))))))))
 
-(defun plan-tta-tag-update (source stream-start patch &optional pictures pictures-supplied-p)
+(defun plan-tta-tag-update (source stream-start patch
+                            &optional pictures pictures-supplied-p upgrade-id3v2)
   (validate-tta-write-layout source stream-start)
-  (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p))
+  (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p upgrade-id3v2))

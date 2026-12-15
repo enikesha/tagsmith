@@ -100,7 +100,7 @@ pictures. FILE's container stays NIL when SOURCE is of no format known here."
 
 (defun read-audio-source (source path)
   (let ((file (make-audio-file :path path)))
-    (multiple-value-bind (id3v2 id3v2-pictures audio-start id3v2-chapters)
+    (multiple-value-bind (id3v2 id3v2-pictures audio-start id3v2-chapters id3v2-versions)
         (read-id3v2-chain source 0)
       (multiple-value-bind (tags pictures ape id3v1 ape-pictures)
           (read-format source (or audio-start 0) file)
@@ -110,6 +110,9 @@ pictures. FILE's container stays NIL when SOURCE is of no format known here."
                     (merge-tag-sets tags ape id3v2 id3v1)
                     (merge-tag-sets tags id3v2 ape id3v1))
                 (audio-file-pictures file) (append id3v2-pictures pictures ape-pictures))
+          (when id3v2-versions
+            (setf (audio-file-id3v2-versions file)
+                  (append id3v2-versions (audio-file-id3v2-versions file))))
           (when (and (null (audio-file-chapters file)) id3v2-chapters)
             (setf (audio-file-chapters file) id3v2-chapters))
           (values file (or audio-start 0)))))))

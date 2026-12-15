@@ -1,19 +1,21 @@
 (in-package #:tagsmith)
 
-(defun plan-tag-update (source stream-start file patch &optional pictures pictures-supplied-p)
+(defun plan-tag-update (source stream-start file patch
+                        &optional pictures pictures-supplied-p upgrade-id3v2)
   (case (audio-file-container file)
-    (:flac (plan-flac-tag-update source stream-start file patch pictures pictures-supplied-p))
+    (:flac (plan-flac-tag-update source stream-start file patch pictures pictures-supplied-p upgrade-id3v2))
     (:ogg (plan-ogg-tag-update source patch pictures pictures-supplied-p))
-    (:mpeg (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p))
-    (:adts (plan-adts-tag-update source stream-start patch pictures pictures-supplied-p))
-    (:tta (plan-tta-tag-update source stream-start patch pictures pictures-supplied-p))
+    (:mpeg (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p upgrade-id3v2))
+    (:adts (plan-adts-tag-update source stream-start patch pictures pictures-supplied-p upgrade-id3v2))
+    (:tta (plan-tta-tag-update source stream-start patch pictures pictures-supplied-p upgrade-id3v2))
     (:mp4 (plan-mp4-tag-update source file patch pictures pictures-supplied-p))
-    ((:wavpack :ape :mpc) (plan-ape-tagged-update source stream-start file patch pictures pictures-supplied-p))
-    (:wav (plan-wav-tag-update source file patch pictures pictures-supplied-p))
-    (:aiff (plan-aiff-tag-update source file patch pictures pictures-supplied-p))
-    (:caf (plan-caf-tag-update source file patch pictures pictures-supplied-p))
-    (:dsf (plan-dsf-tag-update source file patch pictures pictures-supplied-p))
-    (:dff (plan-dff-tag-update source file patch pictures pictures-supplied-p))
+    ((:wavpack :ape :mpc)
+     (plan-ape-tagged-update source stream-start file patch pictures pictures-supplied-p upgrade-id3v2))
+    (:wav (plan-wav-tag-update source file patch pictures pictures-supplied-p upgrade-id3v2))
+    (:aiff (plan-aiff-tag-update source file patch pictures pictures-supplied-p upgrade-id3v2))
+    (:caf (plan-caf-tag-update source file patch pictures pictures-supplied-p upgrade-id3v2))
+    (:dsf (plan-dsf-tag-update source file patch pictures pictures-supplied-p upgrade-id3v2))
+    (:dff (plan-dff-tag-update source file patch pictures pictures-supplied-p upgrade-id3v2))
     (:asf (plan-asf-tag-update source file patch pictures pictures-supplied-p))
     ((:matroska :webm) (plan-matroska-tag-update source file patch pictures pictures-supplied-p))
     (otherwise
@@ -22,11 +24,14 @@
          (unsupported-update (format nil "Writing ~A tags is not supported" (audio-file-container file))
                              (if changes (caar changes) "PICTURE")))))))
 
-(defun update-tags (path patch &key (pictures nil pictures-supplied-p))
+(defun update-tags (path patch &key (pictures nil pictures-supplied-p) (upgrade-id3v2 nil))
   "Edit each named property across all stored tag representations, including hidden copies.
 Entries without values delete every occurrence. Preserve all unrelated properties and records.
 When PICTURES is supplied, also replace embedded artwork across all recognized storages (NIL
 removes all artwork) in the same atomic replacement; omitting :PICTURES leaves artwork untouched.
+UPGRADE-ID3V2 controls handling of existing ID3v2.2/v2.3 tags: NIL (default) preserves their version,
+:IF-NEEDED upgrades existing ID3v2.2/v2.3 tags to ID3v2.4 only when the patch or artwork requires
+ID3v2.4, and T always upgrades existing ID3v2.2/v2.3 tags to ID3v2.4 (including when PATCH is NIL).
 Return a fresh READ-AUDIO-FILE snapshot and whether a replacement was published. Publication
 uses UIOP:RENAME-FILE-OVERWRITING-TARGET. The caller must control the file and directory."
   (let ((*tag-update-path* path))
@@ -34,6 +39,7 @@ uses UIOP:RENAME-FILE-OVERWRITING-TARGET. The caller must control the file and d
                                      (unless (malformed-file-path condition)
                                        (setf (malformed-file-path condition) path)))))
       (check-tag-patch patch)
+      (check-upgrade-id3v2-option upgrade-id3v2)
       (let ((normalized-pictures (when pictures-supplied-p (normalize-write-pictures pictures))))
         (when (and pictures-supplied-p (assoc "METADATA_BLOCK_PICTURE" patch :test #'equal))
           (unsupported-update "Cannot edit METADATA_BLOCK_PICTURE in both patch and :pictures"
@@ -44,13 +50,26 @@ uses UIOP:RENAME-FILE-OVERWRITING-TARGET. The caller must control the file and d
            (multiple-value-bind (file stream-start)
                (with-audio-read-errors (path) (read-audio-source source path))
              (unless file (unsupported-update "Not a recognized audio file"))
-             (let ((segments (and (or patch pictures-supplied-p)
-                                  (plan-tag-update source stream-start file patch
-                                                   normalized-pictures pictures-supplied-p))))
-               (if segments (funcall stage segments) file)))))))))
+             (flet ((plan-with (upgrade-flag)
+                      (and (or patch pictures-supplied-p upgrade-flag)
+                           (plan-tag-update source stream-start file patch
+                                            normalized-pictures pictures-supplied-p
+                                            upgrade-flag))))
+               (let ((segments
+                       (if (eq upgrade-id3v2 :if-needed)
+                           (let ((result (block try-preserve
+                                           (let ((*id3v2-version-upgrade-retry*
+                                                   (lambda () (return-from try-preserve :retry))))
+                                             (plan-with nil)))))
+                             (if (eq result :retry)
+                                 (plan-with t)
+                                 result))
+                           (plan-with (eq upgrade-id3v2 t)))))
+                 (if segments (funcall stage segments) file))))))))))
 
-(defun update-pictures (path pictures)
+(defun update-pictures (path pictures &key (upgrade-id3v2 nil))
   "Replace embedded artwork across all stored tag representations with PICTURES (a list of
 PICTURE structs, or NIL to remove all artwork). Preserve all text tags, unknown metadata, and
-encoded audio. Return a fresh READ-AUDIO-FILE snapshot and whether a replacement was published."
-  (update-tags path nil :pictures pictures))
+encoded audio. UPGRADE-ID3V2 accepts NIL (default), :IF-NEEDED, or T. Return a fresh
+READ-AUDIO-FILE snapshot and whether a replacement was published."
+  (update-tags path nil :pictures pictures :upgrade-id3v2 upgrade-id3v2))

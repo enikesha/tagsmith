@@ -37,7 +37,8 @@
           (malformed "Misplaced DSF metadata pointer")))
     (values data-end metadata-ptr)))
 
-(defun plan-dsf-tag-update (source file patch &optional pictures pictures-supplied-p)
+(defun plan-dsf-tag-update (source file patch
+                            &optional pictures pictures-supplied-p upgrade-id3v2)
   (declare (ignore file))
   (multiple-value-bind (data-end metadata-ptr) (validate-dsf-write-layout source)
     (multiple-value-bind (region-results created-id3)
@@ -47,7 +48,8 @@
          patch
          :additions patch
          :pictures pictures
-         :pictures-supplied-p pictures-supplied-p)
+         :pictures-supplied-p pictures-supplied-p
+         :upgrade-id3v2 upgrade-id3v2)
       (let ((new-meta (or (first region-results) created-id3)))
         (when new-meta
           (let* ((new-len (length new-meta))
@@ -179,7 +181,8 @@
                 (malformed "DSDIFF file is missing a DSD audio chunk"))
               (values chunks declared-end nil nil)))))))
 
-(defun plan-dff-tag-update (source file patch &optional pictures pictures-supplied-p)
+(defun plan-dff-tag-update (source file patch
+                            &optional pictures pictures-supplied-p upgrade-id3v2)
   (declare (ignore file))
   (multiple-value-bind (chunks declared-end dst-chunk dsti-chunks) (validate-dff-write-layout source)
     (let ((id3-chunks (remove-if-not #'iff-id3-chunk-p chunks))
@@ -191,7 +194,8 @@
            patch
            :additions patch
            :pictures pictures
-           :pictures-supplied-p pictures-supplied-p)
+           :pictures-supplied-p pictures-supplied-p
+           :upgrade-id3v2 upgrade-id3v2)
         (let ((used-created nil))
           (loop for chunk in id3-chunks
                 for result in region-results

@@ -397,8 +397,8 @@ USLT, which have a language code between): the description and the texts, as two
       (values (finish-tags tags) (nreverse pictures) chapters))))
 
 (defun read-id3v2 (source offset)
-  "The ID3v2 tag at OFFSET in SOURCE: its properties, pictures, offset just past it, and chapters,
-as four values. NIL when there is no tag there; ID3v2 versions after 2.4 are skipped unread."
+  "The ID3v2 tag at OFFSET in SOURCE: its properties, pictures, offset just past it, chapters, and
+major version, as five values. NIL when there is no tag there; ID3v2 versions after 2.4 are skipped unread."
   (let ((header (read-octets source offset +id3v2-header-size+ :partial t)))
     (when (and (= (length header) +id3v2-header-size+)
                (octets-equal-p header 0 "ID3")
@@ -412,25 +412,27 @@ as four values. NIL when there is no tag there; ID3v2 versions after 2.4 are ski
           (malformed "an ID3v2 tag at ~D ends at ~D, past the end of the file at ~D"
                      offset end (source-size source)))
         (if (not (<= 2 version 4))
-            (values '() '() end '())
+            (values '() '() end '() version)
             (let* ((body (read-octets source (+ offset +id3v2-header-size+) size :partial t))
                    (unsynchronised (and (logtest flags #x80) (< version 4)))
                    (frames (id3v2-frames (if unsynchronised (unsynchronise body 0 (length body)) body)
                                          version flags
                                          (unless unsynchronised (+ offset +id3v2-header-size+)))))
               (multiple-value-bind (tags pictures chapters) (read-id3v2-tags frames version)
-                (values tags pictures end chapters))))))))
+                (values tags pictures end chapters version))))))))
 
 (defun read-id3v2-chain (source offset &optional (limit (source-size source)))
-  (let ((tags nil) (pictures nil) (chapters nil) (end nil))
+  (let ((tags nil) (pictures nil) (chapters nil) (end nil) (versions nil))
     (loop while (< offset limit)
-          do (multiple-value-bind (found artwork next found-chapters) (read-id3v2 source offset)
+          do (multiple-value-bind (found artwork next found-chapters version)
+                 (read-id3v2 source offset)
                (unless next (return))
                (when (> next limit) (malformed "ID3v2 tag exceeds its metadata region"))
                (setf tags (merge-tag-sets tags found)
                      pictures (append pictures artwork)
                      offset next
                      end next)
+               (when version (push version versions))
                (when (and (null chapters) found-chapters)
                  (setf chapters found-chapters))))
-    (values tags pictures end chapters)))
+    (values tags pictures end chapters (nreverse versions))))

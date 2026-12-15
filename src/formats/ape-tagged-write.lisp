@@ -16,14 +16,18 @@
     (when (and stream-end (/= stream-end audio-end))
       (unsupported-update "Unrecognized data lies between the audio and its trailing tags"))))
 
-(defun plan-ape-tagged-update (source stream-start file patch &optional pictures pictures-supplied-p)
+(defun plan-ape-tagged-update (source stream-start file patch
+                               &optional pictures pictures-supplied-p upgrade-id3v2)
   "Edits PATCH's properties in every tag. Those set are stored in the APE tag too, unless a tag already
 holds them; a leading ID3v2 tag takes what the APE tag can't hold. When PICTURES-SUPPLIED-P is true,
 updates APEv2 artwork (or leading ID3v2 when the file has an APEv1 tag) and clears stale copies."
   (check-ape-tagged-layout source stream-start (audio-file-container file))
   (let ((leading (loop for (start . end) in (leading-id3v2-ranges source stream-start)
+                       for version = (id3v2-tag-version source start)
+                       for upgrade-p = (and upgrade-id3v2 (< version 4))
+                       do (when upgrade-p (check-ordinary-id3v2-layout source end start))
                        collect (multiple-value-bind (changes tags) (id3v2-patch-changes source start patch)
-                                 (list start end changes tags nil nil)))))
+                                 (list start end changes tags nil nil upgrade-p)))))
     (multiple-value-bind (replacements satisfied pics-satisfied-p)
         (plan-trailing-tag-updates
          source stream-start patch
@@ -72,11 +76,14 @@ updates APEv2 artwork (or leading ID3v2 when the file has an APEv1 tag) and clea
              (unless (id3v2-tag-pictures-match-p source (first tag) nil)
                (setf (fifth tag) nil
                      (sixth tag) t))))))
-      (loop for (start end changes nil tag-pics tag-pics-p) in leading
-            when (or changes tag-pics-p)
-              do (push (source-replacement start end
-                                           (list (edit-id3v2 source start changes
-                                                             :pictures tag-pics
-                                                             :pictures-supplied-p tag-pics-p)))
-                       replacements))
+      (loop for (start end changes nil tag-pics tag-pics-p upgrade-p) in leading
+            when (or changes tag-pics-p upgrade-p)
+              do (let ((updated (edit-id3v2 source start changes
+                                            :pictures tag-pics
+                                            :pictures-supplied-p tag-pics-p
+                                            :upgrade-id3v2 upgrade-p)))
+                   (when (and upgrade-p (/= (length updated) (- end start)))
+                     (check-no-id3v2-concrete-offsets updated))
+                   (push (source-replacement start end (list updated))
+                         replacements)))
       (plan-source-replacements source replacements))))

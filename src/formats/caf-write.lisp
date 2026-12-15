@@ -45,7 +45,8 @@
           (malformed "CAF file is missing a valid 'data' chunk"))
         (values chunks data)))))
 
-(defun plan-caf-tag-update (source file patch &optional pictures pictures-supplied-p)
+(defun plan-caf-tag-update (source file patch
+                            &optional pictures pictures-supplied-p upgrade-id3v2)
   (declare (ignore file))
   (multiple-value-bind (chunks data-chunk) (strict-caf-chunks source)
     (let* ((info-entries (loop for chunk in chunks
@@ -91,7 +92,8 @@
            patch
            :additions id3-additions
            :pictures pictures
-           :pictures-supplied-p pictures-supplied-p)
+           :pictures-supplied-p pictures-supplied-p
+           :upgrade-id3v2 upgrade-id3v2)
 
         ;; Apply edits to existing 'info' chunks (or create one before 'data' if needed)
         (if info-entries

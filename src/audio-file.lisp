@@ -20,7 +20,8 @@ setting (0 best, 9 smallest) of an MP3 encoded so."
   (encoder nil :type (or null string))
   (tags '() :type list)
   (pictures '() :type list)
-  (chapters '() :type list))
+  (chapters '() :type list)
+  (id3v2-versions '() :type list))
 
 ;;; Tags are an alist from property keys (TagLib's names: "TITLE", "ALBUMARTIST", "MUSICBRAINZ_ALBUMID")
 ;;; to their values, a list of strings in the order the file gives them.

@@ -164,6 +164,7 @@ otherwise requires consecutive matching frames (up to 3 when stream continues pa
       (unless (and frame (<= (+ (adts-offset frame) (adts-length frame)) audio-end))
         (malformed "Invalid ADTS audio stream")))))
 
-(defun plan-adts-tag-update (source stream-start patch &optional pictures pictures-supplied-p)
+(defun plan-adts-tag-update (source stream-start patch
+                             &optional pictures pictures-supplied-p upgrade-id3v2)
   (validate-adts-write-layout source stream-start)
-  (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p))
+  (plan-mpeg-tag-update source stream-start patch pictures pictures-supplied-p upgrade-id3v2))

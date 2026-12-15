@@ -116,7 +116,8 @@
           collect (flac-block-header-for-length type length (null more))
           collect payload)))
 
-(defun plan-flac-tag-update (source stream-start file patch &optional pictures pictures-supplied-p)
+(defun plan-flac-tag-update (source stream-start file patch
+                             &optional pictures pictures-supplied-p upgrade-id3v2)
   (let* ((layout (validate-flac-write-layout source stream-start))
          (old (flac-write-layout-comment layout))
          (native-tags (and old (read-vorbis-comment old 0 (length old))))
@@ -130,7 +131,11 @@
               (mapcar (lambda (pic) (encode-flac-picture pic :limit +flac-block-limit+)) pictures)
               pictures-changed-p t)))
     (loop for (offset . end) in (leading-id3v2-ranges source stream-start)
-          do (let* ((changes (id3v2-patch-changes source offset patch))
+          do (let* ((version (id3v2-tag-version source offset))
+                    (upgrade-p (and upgrade-id3v2 (< version 4)))
+                    (changes (progn
+                               (when upgrade-p (check-ordinary-id3v2-layout source end offset))
+                               (id3v2-patch-changes source offset patch)))
                     (clear-id3-pics-p
                       (and pictures-supplied-p
                            (not (id3v2-tag-pictures-match-p source offset nil)))))
@@ -147,12 +152,15 @@
                                                                             :test #'equal)))))
                                                 (assoc (car entry) changes :test #'equal)))
                                           patch))))
-               (when (or changes clear-id3-pics-p)
-                 (push (source-replacement offset end
-                                           (list (edit-id3v2 source offset changes
-                                                             :pictures nil
-                                                             :pictures-supplied-p clear-id3-pics-p)))
-                       replacements))))
+               (when (or changes clear-id3-pics-p upgrade-p)
+                 (let ((updated (edit-id3v2 source offset changes
+                                            :pictures nil
+                                            :pictures-supplied-p clear-id3-pics-p
+                                            :upgrade-id3v2 upgrade-p)))
+                   (when (and upgrade-p (/= (length updated) (- end offset)))
+                     (check-no-id3v2-concrete-offsets updated))
+                   (push (source-replacement offset end (list updated))
+                         replacements)))))
     (let* ((native-patch
              (append
               (loop for entry in patch

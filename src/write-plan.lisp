@@ -21,6 +21,17 @@
 (defun unsupported-update (reason &optional key)
   (error 'unsupported-tag-update :path *tag-update-path* :reason reason :key key))
 
+(defvar *id3v2-version-upgrade-retry* nil)
+
+(defun id3v2-version-unsupported (reason &optional key)
+  (when *id3v2-version-upgrade-retry*
+    (funcall *id3v2-version-upgrade-retry*))
+  (unsupported-update reason key))
+
+(defun check-upgrade-id3v2-option (upgrade-id3v2)
+  (unless (member upgrade-id3v2 '(nil t :if-needed))
+    (unsupported-update "Invalid :upgrade-id3v2 option; expected NIL, T, or :IF-NEEDED")))
+
 (defun update-conflict (reason &optional key)
   (error 'tag-update-conflict :path *tag-update-path* :reason reason :key key))
 

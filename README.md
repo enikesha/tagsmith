@@ -59,6 +59,9 @@ rate from `esds` when available.
 ## Tags
 
 `audio-file-tags` returns an alist of uppercase property names and ordered string values.
+`audio-file-id3v2-versions` returns the major version integer(s) (e.g., `(3)`, `(2 4)`, or `nil`) of
+any ID3v2 tags in file order, allowing callers that intentionally remain on ID3v2.2/v2.3 to inspect
+older tags up front.
 `tag-values` returns all values for a key; `tag` returns the first value, or `nil` if absent.
 Keys follow TagLib conventions where applicable, such as `TITLE`, `ALBUMARTIST`, and
 `MUSICBRAINZ_ALBUMID`. Free-form keys such as `ALBUM ARTIST` remain distinct from `ALBUMARTIST`.
@@ -150,10 +153,20 @@ multi-values are supported in ID3v2.4 text/`TXXX`/`TMCL` frames and across v2.2�
 `TIPL`/`IPLS`/`IPL`; other ID3v2.2 and v2.3 text frames accept single values only, and frames
 introduced in later ID3v2 versions (such as `TMCL`, `MOOD`, `DISCSUBTITLE`, `PRODUCEDNOTICE`,
 `ENCODINGTIME`, `RELEASEDATE`, `TAGGINGDATE` in v2.3/v2.2, or 4-char-only frames in v2.2) are
-refused on older tags. Custom `TXXX`/`TXX` keys must round-trip as ID3v2 descriptions (valid Unicode
-without NUL, no leading or trailing spaces, and not mapped to another key). Unsupported or encrypted
-layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported: the format does not define a
-compression scheme. Refusal leaves the source unchanged.
+refused on older tags by default. Pass `:upgrade-id3v2 :if-needed` to `update-tags` or
+`update-pictures` to preserve existing ID3v2.2/v2.3 tags when the edit fits (keeping no-ops as
+byte-for-byte no-ops) and losslessly upgrade all ID3v2.2/v2.3 tags in the file to ID3v2.4 only when
+needed, or `:upgrade-id3v2 t` to always upgrade existing ID3v2.2/v2.3 tags to ID3v2.4 (including
+standalone upgrades with a `nil` patch) across MPEG, ADTS, TrueAudio, WAV/RF64/BW64, AIFF/AIFC,
+CAF, DSF, DFF, FLAC, and APE-tagged formats. Upgrades convert frame headers, flags, extended headers,
+`TYER`/`TDAT`/`TIME` → `TDRC`, `TORY`/`TOR` → `TDOR`, `IPLS`/`IPL` → `TIPL`, `PIC` → `APIC`, and
+embedded `CHAP`/`CTOC` sub-frames while preserving untouched frames, artwork, and audio bytes; tags
+containing frames without a lossless ID3v2.4 mapping (such as unknown v2.2 3-character frames,
+`CRM`, `LNK`, `EQUA`/`EQU`, `RVAD`/`RVA`, `TRDA`/`TRD`, `TSIZ`/`TSI`, or malformed/conflicting date
+frames) are refused with `unsupported-tag-update`. Custom `TXXX`/`TXX` keys must round-trip as ID3v2
+descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another
+key). Unsupported or encrypted layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported:
+the format does not define a compression scheme. Refusal leaves the source unchanged.
 
 MP4/M4A/M4B files carrying at least one unencrypted audio track (including AAC, ALAC, MP3,
 AC-3, E-AC-3, FLAC, and Opus), multi-track layouts (such as chapter text or video tracks), and
@@ -316,7 +329,8 @@ unrepresentable metadata with `unsupported-tag-update` before staging:
   type `0`–`20`, ASCII MIME type, and UTF-8 description.
 - **ID3v2** (`APIC` in v2.3/v2.4, `PIC` in v2.2; used by MPEG, ADTS, TrueAudio, WAV/RF64/BW64,
   AIFF/AIFC, CAF, DSF, and DFF): full type `0`–`20` and descriptions (rejecting Unicode
-  noncharacters in v2.2/v2.3); ID3v2.2 `PIC` accepts JPEG, PNG, GIF, and BMP only.
+  noncharacters in v2.2/v2.3); ID3v2.2 `PIC` accepts JPEG, PNG, GIF, and BMP only (pass
+  `:upgrade-id3v2 :if-needed` or `:upgrade-id3v2 t` to upgrade to ID3v2.4 `APIC`).
 - **MP4 / M4A / M4B** (`covr` in movie `ilst`, reusing padding or updating fast-start offsets):
   front cover (`:type 3`), empty description, and JPEG, PNG, BMP, or GIF only.
 - **APEv2** (`Cover Art (...)` binary items in WavPack, Monkey's Audio, and Musepack): distinct

@@ -18,7 +18,9 @@
     (replace header (map 'octets #'char-code id))
     (case version
       (2 (when (> (length content) #xffffff)
-           (unsupported-update "ID3v2.2 frame exceeds its size limit"))
+           (if (<= (length content) #xfffffff)
+               (id3v2-version-unsupported "ID3v2.2 frame exceeds its size limit")
+               (unsupported-update "ID3v2.2 frame exceeds its size limit")))
          (store-u24be header 3 (length content)))
       (3 (when (> (length content) #xffffffff)
            (unsupported-update "ID3v2.3 frame exceeds its size limit"))
@@ -35,8 +37,9 @@
             while (< offset (length text))
             do (multiple-value-bind (code next) (string-scalar text offset)
                  (when (and code (unicode-noncharacter-p code))
-                   (unsupported-update "Unicode noncharacters cannot round-trip through the existing UTF-16 reader"
-                                       key))
+                   (id3v2-version-unsupported
+                    "Unicode noncharacters cannot round-trip through the existing UTF-16 reader"
+                    key))
                  (setf offset next))))))
 
 (defun id3v2-text-frame (version id texts &optional key)
@@ -94,8 +97,9 @@
         ((string= mime "image/png") "PNG")
         ((string= mime "image/gif") "GIF")
         ((string= mime "image/bmp") "BMP")
-        (t (unsupported-update "ID3v2.2 PIC frames only support JPEG, PNG, GIF, and BMP images"
-                               "PICTURE"))))
+        (t (id3v2-version-unsupported
+            "ID3v2.2 PIC frames only support JPEG, PNG, GIF, and BMP images"
+            "PICTURE"))))
 
 (defun id3v2-picture-frame (version picture)
   "Encode PICTURE as an ID3v2 APIC (v2.3/v2.4) or PIC (v2.2) frame."
@@ -190,7 +194,7 @@
   (if (= version 2)
       (or (loop for old being the hash-keys of +id3v22-frame-ids+ using (hash-value new)
                 when (string= new id) return old)
-          (unsupported-update "No qualified ID3v2.2 frame mapping" key))
+          (id3v2-version-unsupported "No qualified ID3v2.2 frame mapping" key))
       id))
 
 (defun id3v2-involved-role (key)
@@ -278,6 +282,8 @@
     ((assoc key +id3v2-url-frames+ :test #'equal)
      (when (rest values)
        (unsupported-update "This ID3v2 URL frame holds a single URL value" key))
+     (unless (id3v2-latin1-p (first values))
+       (unsupported-update "ID3v2 URL values must be ISO-8859-1" key))
      (let ((id (id3v2-ordinary-frame-id version (cdr (assoc key +id3v2-url-frames+ :test #'equal)) key)))
        (list (id3v2-url-frame version id (first values) key))))
     ;; WXXX (URL): single Latin-1 URL
@@ -305,18 +311,18 @@
                                  :language comment-language
                                  :description (or description suffix "")
                                  :key key))))
-    ;; All remaining text/UFID/TXXX frames: v2.2 and v2.3 hold single values only
-    ((and (< version 4) (rest values))
-     (unsupported-update "This ID3v2 version has no qualified representation for these ordered values" key))
+    ;; UFID (MUSICBRAINZ_TRACKID): single ASCII identifier <= 64 bytes in all versions
     ((string= key "MUSICBRAINZ_TRACKID")
      (list (id3v2-musicbrainz-ufid version key values)))
-    ((assoc key +id3v2-musicbrainz-descriptions+ :test #'equal)
-     (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TXXX" key)
-                             (cons (cdr (assoc key +id3v2-musicbrainz-descriptions+ :test #'equal)) values)
-                             key)))
+    ;; DATE
     ((string= key "DATE")
-     (unless (every (lambda (value) (id3v2-date-text-p value version)) values)
+     (unless (every (lambda (value) (id3v2-date-text-p value 4)) values)
        (unsupported-update "Date cannot round-trip in this ID3v2 version" key))
+     (when (and (< version 4) (rest values))
+       (id3v2-version-unsupported
+        "This ID3v2 version has no qualified representation for these ordered values" key))
+     (unless (every (lambda (value) (id3v2-date-text-p value version)) values)
+       (id3v2-version-unsupported "Date cannot round-trip in this ID3v2 version" key))
      (if (= version 4)
          (list (id3v2-text-frame version "TDRC" values key))
          (let ((value (first values)))
@@ -326,36 +332,59 @@
                    (when day-month
                      (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TDAT" key)
                                              (list day-month) key))))))))
+    ;; ORIGINALDATE
     ((string= key "ORIGINALDATE")
      (if (= version 4)
          (progn
            (unless (every (lambda (value) (id3v2-date-text-p value 4)) values)
              (unsupported-update "Original date cannot round-trip in ID3v2.4" key))
            (list (id3v2-text-frame version "TDOR" values key)))
-         (let ((value (first values)))
-           (unless (and (= (length value) 4) (every #'digit-char-p value))
+         (progn
+           (unless (every (lambda (value) (id3v2-date-text-p value 4)) values)
              (unsupported-update "ID3v2.2/v2.3 TORY requires a 4-digit year" key))
-           (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TORY" key)
-                                   (list value) key)))))
+           (when (rest values)
+             (id3v2-version-unsupported
+              "This ID3v2 version has no qualified representation for these ordered values" key))
+           (let ((value (first values)))
+             (unless (and (= (length value) 4) (every #'digit-char-p value))
+               (id3v2-version-unsupported "ID3v2.2/v2.3 TORY requires a 4-digit year" key))
+             (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TORY" key)
+                                     (list value) key))))))
+    ;; ID3v2.4-only text frames
     ((assoc key +id3v24-only-text-frames+ :test #'equal)
-     (unless (= version 4)
-       (unsupported-update "This ID3v2 frame requires ID3v2.4" key))
      (let ((id (cdr (assoc key +id3v24-only-text-frames+ :test #'equal))))
        (when (member id '("TDEN" "TDRL" "TDTG") :test #'string=)
          (unless (every (lambda (value) (id3v2-date-text-p value 4)) values)
            (unsupported-update "Timestamp cannot round-trip in ID3v2.4" key)))
+       (unless (= version 4)
+         (id3v2-version-unsupported "This ID3v2 frame requires ID3v2.4" key))
        (list (id3v2-text-frame version id values key))))
+    ;; Standard ordinary text frames
     ((assoc key +id3v2-ordinary-text-frames+ :test #'equal)
      (let ((id (cdr (assoc key +id3v2-ordinary-text-frames+ :test #'equal))))
        (when (and (string= key "GENRE")
                   (some (lambda (value) (not (equal value (genre-text value)))) values))
          (unsupported-update "Genre would be interpreted as an ID3v2 genre reference" key))
+       (when (and (< version 4) (rest values))
+         (id3v2-version-unsupported
+          "This ID3v2 version has no qualified representation for these ordered values" key))
        (list (id3v2-text-frame version (id3v2-ordinary-frame-id version id key) values key))))
+    ;; MusicBrainz/AcoustID/MusicIP TXXX descriptions
+    ((assoc key +id3v2-musicbrainz-descriptions+ :test #'equal)
+     (when (and (< version 4) (rest values))
+       (id3v2-version-unsupported
+        "This ID3v2 version has no qualified representation for these ordered values" key))
+     (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TXXX" key)
+                             (cons (cdr (assoc key +id3v2-musicbrainz-descriptions+ :test #'equal)) values)
+                             key)))
     ((id3v2-dedicated-property-p key)
      (unsupported-update "No qualified ordinary ID3v2 frame for this key" key))
     ((not (and (writable-tag-value-p key) (string= key (described-key key))))
      (unsupported-update "Key cannot round-trip in an ID3v2 description" key))
     (t
+     (when (and (< version 4) (rest values))
+       (id3v2-version-unsupported
+        "This ID3v2 version has no qualified representation for these ordered values" key))
      (list (id3v2-text-frame version (id3v2-ordinary-frame-id version "TXXX" key) (cons key values) key)))))
 
 (defun build-ordinary-id3v2-frames (version entries &key described-langs described-descs
@@ -374,9 +403,9 @@
            (dolist (value values)
              (setf out-tipl (append out-tipl (list involved-role value)))))
           (performer-role
-           (unless (= version 4)
-             (unsupported-update "ID3v2 TMCL requires ID3v2.4" key))
            (check-id3v2-roundtrip-suffix performer-role key "performer role")
+           (unless (= version 4)
+             (id3v2-version-unsupported "ID3v2 TMCL requires ID3v2.4" key))
            (let* ((existing (and tmcl-roles (gethash key tmcl-roles)))
                   (out-role (if (and existing (null (rest existing)))
                                 (first existing)
@@ -721,19 +750,380 @@
   "The (start . end) of each ID3v2 tag from the start of SOURCE to END, which the last must reach."
   (id3v2-chain-ranges source 0 end))
 
-(defun plan-ordinary-id3v2-regions (source regions patch &key additions pictures pictures-supplied-p)
+(defun id3v2-tag-version (source offset)
+  "Read the ID3v2 major version byte from the tag header at OFFSET in SOURCE."
+  (aref (read-octets source offset 4) 3))
+
+(defun id3v2-v24-frame-bytes (id payload &key (status 0) group compressed raw-compressed)
+  "Encode an ID3v2.4 frame with ID, decoded PAYLOAD, optional v2.4 STATUS byte, GROUP byte,
+and COMPRESSED flag (reusing RAW-COMPRESSED zlib bytes when PAYLOAD was not modified)."
+  (let* ((format-flags (logior (if group #x40 0) (if compressed #x09 0)))
+         (body-parts nil))
+    (when group
+      (push (vector group) body-parts))
+    (if compressed
+        (progn
+          (when (> (length payload) #xfffffff)
+            (unsupported-update "Decompressed ID3v2 frame exceeds ID3v2.4 size limit"))
+          (let ((dli (make-array 4 :element-type '(unsigned-byte 8))))
+            (store-synchsafe dli 0 (length payload))
+            (push dli body-parts))
+          (push (or raw-compressed (deflate-zlib payload)) body-parts))
+        (push payload body-parts))
+    (let ((frame (id3v2-frame-bytes 4 id (concatenate-octets (nreverse body-parts)))))
+      (setf (aref frame 8) status
+            (aref frame 9) format-flags)
+      frame)))
+
+(defun upgrade-id3v2-extended-header (ext version)
+  "Convert an ID3v2.2/v2.3 extended header EXT to ID3v2.4. Returns (values new-ext has-ext-p)."
+  (cond
+    ((or (< version 3) (zerop (length ext)))
+     (values #() nil))
+    ((= version 3)
+     (unless (>= (length ext) 10)
+       (malformed "Short ID3v2.3 extended header"))
+     (if (logbitp 7 (aref ext 4))
+         (values (make-array 12 :element-type '(unsigned-byte 8)
+                                :initial-contents '(0 0 0 12 1 #x20 5 0 0 0 0 0))
+                 t)
+         (values #() nil)))
+    (t (values ext t))))
+
+(defun upgrade-id3v2-pic-payload (payload)
+  "Convert an ID3v2.2 PIC frame payload to an ID3v2.4 APIC frame payload."
+  (when (< (length payload) 5)
+    (malformed "Truncated ID3v2.2 PIC frame"))
+  (let ((encoding (aref payload 0)))
+    (unless (id3v2-encoding encoding)
+      (unsupported-update "Unsupported ID3v2.2 PIC text encoding" "PICTURE"))
+    (let* ((fmt (string-upcase (latin-1-text payload 1 4)))
+           (mime (cond ((string= fmt "JPG") "image/jpeg")
+                       ((string= fmt "PNG") "image/png")
+                       ((string= fmt "GIF") "image/gif")
+                       ((string= fmt "BMP") "image/bmp")
+                       ((string= fmt "-->") "-->")
+                       (t (unsupported-update
+                           (format nil "ID3v2.2 PIC image format ~S cannot be upgraded to ID3v2.4" fmt)
+                           "PICTURE")))))
+      (concatenate-octets (list (vector encoding)
+                                (map 'octets #'char-code mime)
+                                #(0)
+                                (subseq payload 4))))))
+
+(defun id3v2-upgrade-target-id (raw-id source-version)
+  "Map a raw v2.2 (3-char) or v2.3 (4-char) frame ID to its v2.4 ID, refusing incompatible frames."
+  (ecase source-version
+    (2
+     (cond
+       ((string= raw-id "CRM")
+        (unsupported-update "Encrypted ID3v2.2 CRM frame cannot be upgraded to ID3v2.4"))
+       ((member raw-id '("EQU" "RVA" "LNK" "TRD" "TSI") :test #'string=)
+        (unsupported-update (format nil "ID3v2.2 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id)))
+       (t
+        (or (gethash raw-id +id3v22-frame-ids+)
+            (unsupported-update (format nil "Unknown ID3v2.2 frame ~A cannot be upgraded to ID3v2.4" raw-id))))))
+    (3
+     (cond
+       ((member raw-id '("EQUA" "RVAD" "TRDA" "TSIZ") :test #'string=)
+        (unsupported-update (format nil "ID3v2.3 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id)))
+       ((string= raw-id "IPLS") "TIPL")
+       (t raw-id)))))
+
+(defstruct id3v2-parsed-upgrade-frame
+  target-id status group compressed-p payload raw-compressed frame)
+
+(defun parse-id3v2-frame-for-upgrade (bytes source-version)
+  (let* ((id-length (if (= source-version 2) 3 4))
+         (header-length (if (= source-version 2) 6 10))
+         (raw-id (latin-1-text bytes 0 id-length))
+         (status (if (= source-version 2) 0 (aref bytes 8)))
+         (format-flags (if (= source-version 2) 0 (aref bytes 9))))
+    (when (= source-version 3)
+      (unless (and (zerop (logand status #x1f))
+                   (zerop (logand format-flags #x1f)))
+        (malformed "Reserved ID3v2 frame flags are set"))
+      (when (logbitp 6 format-flags)
+        (unsupported-update "Encrypted ID3v2 frames cannot be upgraded to ID3v2.4")))
+    (let* ((target-id (id3v2-upgrade-target-id raw-id source-version))
+           (compressed-p (and (= source-version 3) (logbitp 7 format-flags)))
+           (group-p (and (= source-version 3) (logbitp 5 format-flags)))
+           (prefix (+ header-length (if compressed-p 4 0)))
+           (group (when group-p
+                    (when (>= prefix (length bytes))
+                      (malformed "Truncated ID3v2 frame format data"))
+                    (aref bytes prefix)))
+           (raw-compressed (when compressed-p
+                             (let ((data-start (+ prefix (if group-p 1 0))))
+                               (when (> data-start (length bytes))
+                                 (malformed "Truncated ID3v2 frame format data"))
+                               (subseq bytes data-start))))
+           (frame (decode-id3v2-frame target-id bytes source-version format-flags
+                                      header-length (length bytes) nil))
+           (payload (subseq (id3v2-frame-octets frame)
+                            (id3v2-frame-start frame)
+                            (id3v2-frame-end frame))))
+      (make-id3v2-parsed-upgrade-frame
+       :target-id target-id
+       :status (if (= source-version 3) (ash status -1) 0)
+       :group group
+       :compressed-p compressed-p
+       :payload payload
+       :raw-compressed raw-compressed
+       :frame frame))))
+
+(defun upgrade-id3v2-chap-payload (payload source-version)
+  (let ((id-end (position 0 payload)))
+    (unless (and id-end (<= (+ id-end 17) (length payload)))
+      (malformed "Truncated ID3v2 chapter"))
+    (let ((sub-start (+ id-end 17)))
+      (if (< sub-start (length payload))
+          (concatenate 'octets
+                       (subseq payload 0 sub-start)
+                       (upgrade-id3v2-subframes (subseq payload sub-start) source-version))
+          payload))))
+
+(defun upgrade-id3v2-ctoc-payload (payload source-version)
+  (let ((id-end (position 0 payload)))
+    (unless (and id-end (<= (+ id-end 3) (length payload)))
+      (malformed "Truncated ID3v2 table of contents"))
+    (unless (zerop (logand (aref payload (1+ id-end)) #xfc))
+      (malformed "Reserved ID3v2 table of contents flags are set"))
+    (let ((count (aref payload (+ id-end 2)))
+          (off (+ id-end 3)))
+      (dotimes (i count)
+        (let ((nul (and (< off (length payload)) (position 0 payload :start off))))
+          (unless nul (malformed "Unterminated ID3v2 chapter identifier"))
+          (setf off (1+ nul))))
+      (if (< off (length payload))
+          (concatenate 'octets
+                       (subseq payload 0 off)
+                       (upgrade-id3v2-subframes (subseq payload off) source-version))
+          payload))))
+
+(defun upgrade-id3v2-subframes (bytes source-version)
+  (let ((header-length (if (= source-version 2) 6 10))
+        (id-length (if (= source-version 2) 3 4))
+        (at 0)
+        (raw-frames nil)
+        (padding nil))
+    (loop while (< at (length bytes))
+          do (when (zerop (aref bytes at))
+               (unless (loop for i from at below (length bytes) always (zerop (aref bytes i)))
+                 (malformed "Nonzero bytes after ID3v2 padding"))
+               (setf padding (subseq bytes at))
+               (return))
+             (unless (and (<= (+ at header-length) (length bytes))
+                          (frame-id-p bytes at id-length))
+               (malformed "Malformed embedded ID3v2 frame"))
+             (let* ((size (if (= source-version 2)
+                              (u24be bytes (+ at 3))
+                              (u32be bytes (+ at 4))))
+                    (end (+ at header-length size)))
+               (when (> end (length bytes))
+                 (malformed "Truncated embedded ID3v2 frame"))
+               (push (subseq bytes at end) raw-frames)
+               (setf at end)))
+    (let ((upgraded (upgrade-id3v2-frame-list-to-v24 (nreverse raw-frames) source-version)))
+      (concatenate-octets (if padding (append upgraded (list padding)) upgraded)))))
+
+(defun upgrade-id3v2-legacy-date-frame (tyer-entry tdat-entry time-entry)
+  "Combine parsed TYER, optional TDAT, and optional TIME upgrade entries into one v2.4 TDRC frame."
+  (let* ((entries (remove nil (list tyer-entry tdat-entry time-entry)))
+         (status (id3v2-parsed-upgrade-frame-status tyer-entry))
+         (group (id3v2-parsed-upgrade-frame-group tyer-entry)))
+    (dolist (e (rest entries))
+      (unless (and (= (id3v2-parsed-upgrade-frame-status e) status)
+                   (eql (id3v2-parsed-upgrade-frame-group e) group))
+        (unsupported-update
+         "Legacy date frames with conflicting flags or group IDs cannot be merged into TDRC"
+         "DATE")))
+    (flet ((single-text (entry label)
+             (let ((texts (frame-texts (id3v2-parsed-upgrade-frame-frame entry))))
+               (unless (and texts (null (rest texts)) (plusp (length (first texts))))
+                 (unsupported-update
+                  (format nil "Invalid ID3v2 ~A date cannot be upgraded to TDRC" label)
+                  "DATE"))
+               (first texts))))
+      (let* ((year (single-text tyer-entry "TYER"))
+             (tdrc
+               (cond
+                 ((null tdat-entry)
+                  (unless (id3v2-date-text-p year 4)
+                    (unsupported-update "Invalid ID3v2 TYER date cannot be upgraded to TDRC" "DATE"))
+                  year)
+                 (t
+                  (let ((day-month (single-text tdat-entry "TDAT")))
+                    (unless (and (= (length year) 4) (every #'digit-char-p year)
+                                 (= (length day-month) 4) (every #'digit-char-p day-month))
+                      (unsupported-update "Invalid ID3v2 TYER/TDAT date cannot be upgraded to TDRC" "DATE"))
+                    (let ((base (format nil "~A-~A-~A"
+                                        year (subseq day-month 2 4) (subseq day-month 0 2))))
+                      (unless (id3v2-date-text-p base 4)
+                        (unsupported-update "Invalid ID3v2 TYER/TDAT date cannot be upgraded to TDRC" "DATE"))
+                      (if time-entry
+                          (let ((hhmm (single-text time-entry "TIME")))
+                            (unless (and (= (length hhmm) 4) (every #'digit-char-p hhmm))
+                              (unsupported-update "Invalid ID3v2 TIME cannot be upgraded to TDRC" "DATE"))
+                            (let ((full (format nil "~AT~A:~A"
+                                                base (subseq hhmm 0 2) (subseq hhmm 2 4))))
+                              (unless (id3v2-date-text-p full 4)
+                                (unsupported-update "Invalid ID3v2 TIME cannot be upgraded to TDRC" "DATE"))
+                              full))
+                          base)))))))
+        (id3v2-v24-frame-bytes "TDRC"
+                               (concatenate 'octets #(3) (encode-utf-8 tdrc) #(0))
+                               :status status
+                               :group group)))))
+
+(defun upgrade-id3v2-frame-list-to-v24 (raw-frames source-version)
+  "Upgrade RAW-FRAMES (a list of complete raw frame byte vectors from SOURCE-VERSION 2 or 3)
+to a list of ID3v2.4 frame byte vectors, preserving untouched frames and order."
+  (let ((parsed (mapcar (lambda (raw) (parse-id3v2-frame-for-upgrade raw source-version)) raw-frames))
+        (tyer-list nil) (tdat-list nil) (time-list nil) (tdrc-list nil)
+        (tory-list nil) (tdor-list nil))
+    (dolist (p parsed)
+      (let ((id (id3v2-parsed-upgrade-frame-target-id p)))
+        (cond ((string= id "TYER") (push p tyer-list))
+              ((string= id "TDAT") (push p tdat-list))
+              ((string= id "TIME") (push p time-list))
+              ((string= id "TDRC") (push p tdrc-list))
+              ((string= id "TORY") (push p tory-list))
+              ((string= id "TDOR") (push p tdor-list)))))
+    (let ((merged-tdrc nil))
+      (when (or tyer-list tdat-list time-list)
+        (when tdrc-list
+          (unsupported-update "Conflicting legacy date frames and TDRC cannot be upgraded losslessly" "DATE"))
+        (unless tyer-list
+          (unsupported-update "Orphan ID3v2 TDAT/TIME frame without TYER cannot be upgraded to TDRC" "DATE"))
+        (when (or (rest tyer-list) (rest tdat-list) (rest time-list))
+          (unsupported-update "Duplicate legacy date frames cannot be upgraded losslessly to TDRC" "DATE"))
+        (when (and time-list (null tdat-list))
+          (unsupported-update "ID3v2 TIME frame without TDAT cannot be upgraded to TDRC" "DATE"))
+        (setf merged-tdrc (upgrade-id3v2-legacy-date-frame
+                           (first tyer-list) (first tdat-list) (first time-list))))
+      (when tory-list
+        (when tdor-list
+          (unsupported-update "Conflicting TORY and TDOR frames cannot be upgraded losslessly" "ORIGINALDATE"))
+        (when (rest tory-list)
+          (unsupported-update "Duplicate TORY frames cannot be upgraded losslessly to TDOR" "ORIGINALDATE")))
+      (let ((out nil))
+        (dolist (p parsed)
+          (let* ((id (id3v2-parsed-upgrade-frame-target-id p))
+                 (status (id3v2-parsed-upgrade-frame-status p))
+                 (group (id3v2-parsed-upgrade-frame-group p))
+                 (compressed-p (id3v2-parsed-upgrade-frame-compressed-p p))
+                 (payload (id3v2-parsed-upgrade-frame-payload p))
+                 (raw-compressed (id3v2-parsed-upgrade-frame-raw-compressed p)))
+            (cond
+              ((string= id "TYER")
+               (push merged-tdrc out))
+              ((or (string= id "TDAT") (string= id "TIME"))
+               nil)
+              ((string= id "TORY")
+               (unless (and (plusp (length payload)) (id3v2-encoding (aref payload 0)))
+                 (unsupported-update "Unsupported ID3v2 TORY text encoding" "ORIGINALDATE"))
+               (push (id3v2-v24-frame-bytes "TDOR" payload
+                                            :status status :group group
+                                            :compressed compressed-p
+                                            :raw-compressed raw-compressed)
+                     out))
+              ((and (= source-version 2) (string= id "APIC"))
+               (push (id3v2-v24-frame-bytes "APIC" (upgrade-id3v2-pic-payload payload)
+                                            :status status :group group)
+                     out))
+              ((string= id "CHAP")
+               (let* ((new-payload (upgrade-id3v2-chap-payload payload source-version))
+                      (modified-p (not (equalp new-payload payload))))
+                 (push (id3v2-v24-frame-bytes "CHAP" new-payload
+                                              :status status :group group
+                                              :compressed compressed-p
+                                              :raw-compressed (unless modified-p raw-compressed))
+                       out)))
+              ((string= id "CTOC")
+               (let* ((new-payload (upgrade-id3v2-ctoc-payload payload source-version))
+                      (modified-p (not (equalp new-payload payload))))
+                 (push (id3v2-v24-frame-bytes "CTOC" new-payload
+                                              :status status :group group
+                                              :compressed compressed-p
+                                              :raw-compressed (unless modified-p raw-compressed))
+                       out)))
+              (t
+               (push (id3v2-v24-frame-bytes id payload
+                                            :status status :group group
+                                            :compressed compressed-p
+                                            :raw-compressed raw-compressed)
+                     out)))))
+        (nreverse out)))))
+
+(defun check-no-id3v2-concrete-offsets (tag)
+  "Refuse if upgraded ID3v2.4 TAG contains concrete byte offsets (SEEK, 8-byte RBUF, ASPI,
+or CHAP with start/end byte offsets other than #xFFFFFFFF)."
+  (when (zerop (length tag)) (return-from check-no-id3v2-concrete-offsets nil))
+  (let* ((header (subseq tag 0 10))
+         (version (aref header 3))
+         (flags (aref header 5))
+         (body (subseq tag 10 (+ 10 (synchsafe-u32 header 6))))
+         (extended (id3v2-extended-header-size body version flags)))
+    (labels ((walk (bytes)
+               (let ((at 0))
+                 (loop while (< at (length bytes))
+                       do (when (zerop (aref bytes at)) (return))
+                          (let* ((id (latin-1-text bytes at (+ at 4)))
+                                 (size (id3v24-frame-size bytes at (length bytes)))
+                                 (end (+ at 10 size))
+                                 (fflags (aref bytes (+ at 9))))
+                            (when (member id '("SEEK" "RBUF" "ASPI" "CHAP" "CTOC") :test #'string=)
+                              (let* ((frame (decode-id3v2-frame id bytes 4 fflags (+ at 10) end nil))
+                                     (data (subseq (id3v2-frame-octets frame)
+                                                   (id3v2-frame-start frame)
+                                                   (id3v2-frame-end frame))))
+                                (cond
+                                  ((string= id "SEEK")
+                                   (unsupported-update "Cannot relocate ID3v2 SEEK offset in this container"))
+                                  ((and (string= id "RBUF") (= (length data) 8))
+                                   (unsupported-update "Cannot relocate ID3v2 RBUF offset in this container"))
+                                  ((string= id "ASPI")
+                                   (unsupported-update "Cannot relocate ID3v2 ASPI offset in this container"))
+                                  ((string= id "CHAP")
+                                   (let ((nul (position 0 data)))
+                                     (when (and nul (<= (+ nul 17) (length data)))
+                                       (unless (and (= (u32be data (+ nul 9)) #xffffffff)
+                                                    (= (u32be data (+ nul 13)) #xffffffff))
+                                         (unsupported-update "Cannot relocate ID3v2 CHAP byte offset in this container"))
+                                       (when (< (+ nul 17) (length data))
+                                         (walk (subseq data (+ nul 17)))))))
+                                  ((string= id "CTOC")
+                                   (let ((nul (position 0 data)))
+                                     (when (and nul (<= (+ nul 3) (length data)))
+                                       (let ((count (aref data (+ nul 2)))
+                                             (off (+ nul 3)))
+                                         (dotimes (i count)
+                                           (let ((next (and (< off (length data))
+                                                            (position 0 data :start off))))
+                                             (unless next (return))
+                                             (setf off (1+ next))))
+                                         (when (< off (length data))
+                                           (walk (subseq data off))))))))))
+                            (setf at end))))))
+      (walk (subseq body extended)))))
+
+(defun plan-ordinary-id3v2-regions (source regions patch
+                                    &key additions pictures pictures-supplied-p upgrade-id3v2)
   "Validate every ID3v2 tag in REGIONS (a list of (start . end) pairs), apply PATCH across all tags,
 and place ADDITIONS into the first existing tag or a newly created ID3v2.4 tag. When PICTURES-SUPPLIED-P
 is true, place PICTURES in the first existing tag (or a new ID3v2.4 tag) and clear APIC/PIC from others.
+When UPGRADE-ID3V2 is true, upgrade any existing ID3v2.2/v2.3 tags to ID3v2.4.
 Returns two values: a list parallel to REGIONS where each element is NIL (unchanged) or the new octets
 (#() when emptied), and a newly created ID3v2.4 tag (or NIL)."
   (let ((parsed-regions
           (loop for (rstart . rend) in regions
                 collect (loop for (start . end) in (id3v2-chain-ranges source rstart rend)
-                              do (check-ordinary-id3v2-layout source end start)
+                              for version = (check-ordinary-id3v2-layout source end start)
+                              for upgrade-p = (and upgrade-id3v2 (< version 4))
                               collect (multiple-value-bind (changes tags)
                                           (id3v2-patch-changes source start patch :ordinary t)
-                                        (list start end changes tags nil nil)))))
+                                        (list start end changes tags nil nil upgrade-p)))))
         (all-tags nil)
         (created nil))
     (dolist (region parsed-regions)
@@ -770,14 +1160,15 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
             (setf created (new-ordinary-id3v24-tag needed (when pictures-supplied-p pictures))))))
     (values
      (loop for region in parsed-regions
-           collect (when (some (lambda (tag) (or (third tag) (sixth tag))) region)
+           collect (when (some (lambda (tag) (or (third tag) (sixth tag) (seventh tag))) region)
                      (concatenate-octets
-                      (loop for (start end changes nil tag-pics tag-pics-p) in region
-                            collect (if (or changes tag-pics-p)
+                      (loop for (start end changes nil tag-pics tag-pics-p upgrade-p) in region
+                            collect (if (or changes tag-pics-p upgrade-p)
                                         (edit-id3v2 source start changes
                                                     :ordinary t
                                                     :pictures tag-pics
-                                                    :pictures-supplied-p tag-pics-p)
+                                                    :pictures-supplied-p tag-pics-p
+                                                    :upgrade-id3v2 upgrade-p)
                                         (read-octets source start (- end start)))))))
      created)))
 
@@ -889,7 +1280,8 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
               (store-synchsafe extended 0 (length extended)))))))
   extended)
 
-(defun edit-id3v2 (source offset changes &key ordinary pictures (pictures-supplied-p nil))
+(defun edit-id3v2 (source offset changes &key ordinary pictures (pictures-supplied-p nil)
+                                           (upgrade-id3v2 nil))
   (let* ((header (read-octets source offset 10))
          (version (aref header 3))
          (flags (aref header 5))
@@ -897,13 +1289,16 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
     (unless (<= 2 version 4)
       (return-from edit-id3v2
         (read-octets source offset (+ 10 (length raw) (if (logbitp 4 flags) 10 0)))))
-    (let* ((unsync (and (< version 4) (logbitp 7 flags)))
+    (let* ((upgrading-p (and upgrade-id3v2 (< version 4)))
+           (target-version (if upgrading-p 4 version))
+           (unsync (and (< version 4) (logbitp 7 flags)))
            (body (if unsync (unsynchronise raw 0 (length raw)) raw))
            (extended (if (and (>= version 3) (logbitp 6 flags))
                          (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0))
                          0))
            (at extended)
            (kept '())
+           (rebuilt-kept '())
            (described-langs (make-hash-table :test 'equal))
            (described-descs (make-hash-table :test 'equal))
            (tipl-pairs '())
@@ -956,8 +1351,8 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
                                    (when name
                                      (setf tmcl-pairs (append tmcl-pairs (list role name)))))))
                      ((and remove-p (member id '("TIPL" "TMCL") :test #'string=))
-                      (let ((remaining (remaining-id3v2-people (first frames) version changed)))
-                        (when remaining (push remaining kept))))
+                      (let ((remaining (remaining-id3v2-people (first frames) target-version changed)))
+                        (when remaining (push remaining rebuilt-kept))))
                      (remove-p
                       (when (member id '("COMM" "USLT") :test #'equal)
                         (let* ((frame (first frames))
@@ -986,21 +1381,38 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
                                    (first comment-langs) "XXX"))
              (new-frames (append
                           (if ordinary
-                              (build-ordinary-id3v2-frames version entries
+                              (build-ordinary-id3v2-frames target-version entries
                                                            :described-langs described-langs
                                                            :described-descs described-descs
                                                            :tipl-pairs tipl-pairs
                                                            :tmcl-pairs tmcl-pairs
                                                            :tmcl-roles tmcl-roles)
                               (loop for (key . values) in entries
-                                    collect (id3v2-property-frame version key values
+                                    collect (id3v2-property-frame target-version key values
                                                                   :comment-language comment-language)))
                           (when pictures-supplied-p
-                            (mapcar (lambda (pic) (id3v2-picture-frame version pic)) pictures))))
-             (frames (apply #'concatenate 'octets (append (nreverse kept) new-frames)))
-             (ext (subseq body 0 extended)))
+                            (mapcar (lambda (pic) (id3v2-picture-frame target-version pic)) pictures))))
+             (kept-frames (if upgrading-p
+                              (upgrade-id3v2-frame-list-to-v24 (nreverse kept) version)
+                              (nreverse kept)))
+             (frames (concatenate-octets (append kept-frames (nreverse rebuilt-kept) new-frames)))
+             (ext (subseq body 0 extended))
+             (out-header (if upgrading-p
+                             (let ((h (copy-seq header)))
+                               (setf (aref h 3) 4
+                                     (aref h 4) 0
+                                     (aref h 5) (logand (aref h 5) #x20))
+                               h)
+                             header))
+             (out-ext (if upgrading-p
+                          (multiple-value-bind (new-ext has-ext-p)
+                              (upgrade-id3v2-extended-header ext version)
+                            (when has-ext-p
+                              (setf (aref out-header 5) (logior (aref out-header 5) #x40)))
+                            new-ext)
+                          ext)))
         (when (and ordinary (zerop (length frames))) (return-from edit-id3v2 frames))
-        (finish-id3v2-tag header ext frames)))))
+        (finish-id3v2-tag out-header out-ext frames)))))
 
 (defun id3v2-frames-end (bytes version)
   (loop with at = 0

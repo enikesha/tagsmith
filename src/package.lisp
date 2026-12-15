@@ -37,6 +37,7 @@
    #:audio-file-tags
    #:audio-file-pictures
    #:audio-file-chapters
+   #:audio-file-id3v2-versions
    ;; Tags
    #:tag
    #:tag-values

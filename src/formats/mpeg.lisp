@@ -172,7 +172,7 @@ read first, and the rest of the search only when they don't hold it."
       (read-mpeg-from-frame start end file frame octets))))
 
 (defstruct mpeg-id3-update
-  start end tags changes pictures pictures-supplied-p original prepared data new-start)
+  start end tags changes pictures pictures-supplied-p upgrade-p original prepared data new-start)
 
 (defun mpeg-id3-position (position updates stream-start delta)
   (if (>= position stream-start)
@@ -183,12 +183,16 @@ read first, and the rest of the search only when they don't hold it."
             when (= position (mpeg-id3-update-end update))
               return (+ (mpeg-id3-update-new-start update) (length (mpeg-id3-update-data update))))))
 
-(defun plan-mpeg-tag-update (source stream-start patch &optional pictures pictures-supplied-p)
+(defun plan-mpeg-tag-update (source stream-start patch
+                             &optional pictures pictures-supplied-p upgrade-id3v2)
   (let ((updates nil))
     (loop for (offset . end) in (leading-id3v2-ranges source stream-start)
-          do (check-ordinary-id3v2-layout source end offset)
-             (multiple-value-bind (changes tags) (id3v2-patch-changes source offset patch :ordinary t)
-               (push (make-mpeg-id3-update :start offset :end end :tags tags :changes changes) updates)))
+          do (let* ((version (check-ordinary-id3v2-layout source end offset))
+                    (upgrade-p (and upgrade-id3v2 (< version 4))))
+               (multiple-value-bind (changes tags) (id3v2-patch-changes source offset patch :ordinary t)
+                 (push (make-mpeg-id3-update :start offset :end end :tags tags
+                                             :changes changes :upgrade-p upgrade-p)
+                       updates))))
     (when (and (zerop stream-start) (octets-equal-p (read-octets source 0 3) 0 "ID3"))
       (malformed "Invalid leading ID3v2 header"))
     (setf updates (nreverse updates))
@@ -229,7 +233,8 @@ read first, and the rest of the search only when they don't hold it."
           (setf (mpeg-id3-update-changes (first updates))
                 (append (mpeg-id3-update-changes (first updates)) additions))))
       (when (some (lambda (u) (or (mpeg-id3-update-changes u)
-                                  (mpeg-id3-update-pictures-supplied-p u)))
+                                  (mpeg-id3-update-pictures-supplied-p u)
+                                  (mpeg-id3-update-upgrade-p u)))
                   updates)
         (let ((new-start 0))
           (dolist (update updates)
@@ -238,13 +243,15 @@ read first, and the rest of the search only when they don't hold it."
                    (changes (mpeg-id3-update-changes update))
                    (pics (mpeg-id3-update-pictures update))
                    (pics-p (mpeg-id3-update-pictures-supplied-p update))
+                   (upgrade-p (mpeg-id3-update-upgrade-p update))
                    (original (read-octets source start (- end start)))
-                   (data (cond ((and (null changes) (not pics-p)) (copy-seq original))
+                   (data (cond ((and (null changes) (not pics-p) (not upgrade-p)) (copy-seq original))
                                ((= start end) (new-ordinary-id3v24-tag changes (when pics-p pics)))
                                (t (edit-id3v2 source start changes
                                               :ordinary t
                                               :pictures pics
-                                              :pictures-supplied-p pics-p)))))
+                                              :pictures-supplied-p pics-p
+                                              :upgrade-id3v2 upgrade-p)))))
               (setf (mpeg-id3-update-original update) original
                     (mpeg-id3-update-prepared update) data
                     (mpeg-id3-update-data update) data

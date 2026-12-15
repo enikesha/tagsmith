@@ -139,7 +139,8 @@
             (unsupported-update "RF64/BW64 metadata chunk exceeds 32-bit size limit")))
         (values chunks declared-end ds64-chunk)))))
 
-(defun plan-wav-tag-update (source file patch &optional pictures pictures-supplied-p)
+(defun plan-wav-tag-update (source file patch
+                            &optional pictures pictures-supplied-p upgrade-id3v2)
   (multiple-value-bind (chunks declared-end ds64-chunk) (validate-wav-write-layout source file)
     (let* ((info-entries (loop for chunk in chunks
                                when (riff-info-list-chunk-p source chunk)
@@ -173,7 +174,8 @@
            patch
            :additions id3-additions
            :pictures pictures
-           :pictures-supplied-p pictures-supplied-p)
+           :pictures-supplied-p pictures-supplied-p
+           :upgrade-id3v2 upgrade-id3v2)
         (loop for (chunk . records) in info-entries
               for first-p = t then nil
               do (multiple-value-bind (changed-p bytes)
@@ -217,7 +219,8 @@
             (malformed "AIFF SSND offset exceeds chunk size"))))
       (values chunks declared-end))))
 
-(defun plan-aiff-tag-update (source file patch &optional pictures pictures-supplied-p)
+(defun plan-aiff-tag-update (source file patch
+                             &optional pictures pictures-supplied-p upgrade-id3v2)
   (multiple-value-bind (chunks declared-end) (validate-aiff-write-layout source file)
     (let* ((native-entries
              (loop for chunk in chunks
@@ -271,7 +274,8 @@
            patch
            :additions id3-additions
            :pictures pictures
-           :pictures-supplied-p pictures-supplied-p)
+           :pictures-supplied-p pictures-supplied-p
+           :upgrade-id3v2 upgrade-id3v2)
         (setf replacements
               (apply-iff-id3-replacements id3-chunks region-results created-id3 declared-end :big replacements))
         (finalize-iff-replacements source replacements :big)))))
