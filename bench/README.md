@@ -3,6 +3,26 @@
 Optional probes, corpus verifiers, and interoperability harnesses. None of these tools add runtime
 dependencies to `tagsmith` or run as part of `(asdf:test-system :tagsmith)`.
 
+## Containerized performance benchmarks (Tagsmith vs TagLib C++ vs Mutagen)
+
+`bench/perf/` provides a reproducible Docker-based benchmark suite comparing `tagsmith` (SBCL),
+TagLib C++ 2.3.2 (`-O3`, native `FileRef` API), and Mutagen 1.48.1 across 9 real-world container
+formats (`FLAC`, `MP3`, `M4A`, `Ogg Vorbis`, `Ogg Opus`, `WAV`, `AIFF`, `WavPack`, `WMA`) and
+6 tagging operations (metadata read, artwork extraction, small edit, 10-field batch edit, no-op
+sync, and heavy cover-art replacement):
+
+```sh
+# Populate real-world public dataset (Xiph.org Sintel CC-BY FLAC album) and run all benchmarks in Docker
+./bench/perf/run-in-docker.sh
+
+# Or sample a local music library (mounted read-only; writes run on disposable copies inside container)
+./bench/perf/run-in-docker.sh --local ~/Music --per-format 10
+```
+
+The container (`bench/perf/Dockerfile`) runs all three engines on container-local Linux storage to
+avoid host bind-mount I/O distortion, verifies persisted write outputs across all formats, and
+regenerates [docs/benchmarks.md](../docs/benchmarks.md) and `docs/benchmarks/*.svg`.
+
 ## Native versus portable I/O
 
 `probe-io.lisp` times warm, complete reads, with no process start or compilation in the timed

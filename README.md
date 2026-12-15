@@ -346,6 +346,27 @@ Each `chapter` exposes `chapter-p`, `chapter-title` (string or `nil`), `chapter-
   default edition).
 - **FLAC** `CUESHEET` metadata blocks (block type 5, using sample offsets and lead-out track bounds).
 
+## Performance
+
+Containerized, single-threaded steady-state benchmarks comparing **tagsmith** (SBCL 2.5.2, native `pread` I/O) against **TagLib C++ 2.3.2** (`-O3`) and **Mutagen 1.48.1** (Python 3.13) on **81 real-world audio files (494.5 MiB)** across 9 formats (`FLAC`, `MP3`, `M4A`, `Ogg Vorbis`, `Ogg Opus`, `WAV`, `AIFF`, `WavPack`, `WMA`) on Apple M2 Pro (Docker · Debian Trixie):
+
+| Operation | Tagsmith (SBCL) | TagLib C++ 2.3.2 | Mutagen 1.48.1 |
+|---|---:|---:|---:|
+| Read Metadata | 10.0 ms (42 µs/file) | 4.85 ms (35 µs/file) | 10.0 ms (119 µs/file) |
+| Read + Artwork (41 KiB JPEG) | 9.40 ms (47 µs/file) | 5.08 ms (38 µs/file) | 11.0 ms (172 µs/file) |
+| Small Edit (2 tags) | 435.6 ms (4.02 ms/file) | 443.6 ms (183 µs/file) | 35.5 ms (366 µs/file) |
+| Batch Edit (10 tags) | 338.6 ms (2.97 ms/file) | 450.6 ms (190 µs/file) | 27.1 ms (300 µs/file) |
+| No-Op Sync | 60.5 ms (137 µs/file) | 444.7 ms (170 µs/file) | 27.2 ms (297 µs/file) |
+| Cover Replacement (132 KiB JPEG) | 1.18 s (10.4 ms/file) | 386.0 ms (796 µs/file) | 124.1 ms (637 µs/file) |
+
+Values show total pass time across all 81 files with per-file median in parentheses. Across the 7 container-indexed formats (`FLAC`, `MP3`, `M4A`, `WAV`, `AIFF`, `WavPack`, `WMA`), tagsmith reads in `20–45 µs/file` (up to `2.6×` faster than C++ TagLib on `M4A` and `1.6×–5.0×` faster than Mutagen); overall read + artwork extraction (`9.40 ms`) beats Mutagen (`11.0 ms`), and full-pass batch edits (`338.6 ms`) and no-op syncs (`60.5 ms`) outperform TagLib C++ (`450.6 ms` / `444.7 ms`). On writes, tagsmith stages a sibling temporary file, reads back the fresh `audio-file` snapshot, and publishes via `uiop:rename-file-overwriting-target`, whereas TagLib and Mutagen mutate files in place when edits fit inside existing padding.
+
+![Metadata Read Latency by Format](docs/benchmarks/read_speed.svg)
+
+![Write Operations Summary](docs/benchmarks/write_ops.svg)
+
+See [docs/benchmarks.md](docs/benchmarks.md) for full per-format breakdowns, additional charts, methodology, and one-command Docker reproduction (`./bench/perf/run-in-docker.sh`).
+
 ## Tests
 
 `(asdf:test-system :tagsmith)` requires FiveAM and Flexi Streams. Write tests use disposable copies.

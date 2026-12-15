@@ -6,6 +6,9 @@
   :author "Innokentii Enikeev <enikesha@gmail.com>"
   :license "MIT"
   :version "1.0.0"
+  :homepage "https://github.com/enikesha/tagsmith"
+  :bug-tracker "https://github.com/enikesha/tagsmith/issues"
+  :source-control (:git "https://github.com/enikesha/tagsmith.git")
   :pathname "src/"
   :serial t
   :components ((:file "package")

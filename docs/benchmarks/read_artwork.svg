@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 842" width="920" height="842" role="img" aria-label="Metadata + Embedded Cover Art Extraction by Format">
+<rect x="1" y="1" width="918" height="840" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="24" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#0f172a">Metadata + Embedded Cover Art Extraction by Format</text>
+<text x="24" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569">81 real-world files (41 KiB JPEG cover) · Apple M2 Pro · log scale (lower is better)</text>
+<rect x="24" y="64" width="12" height="12" rx="3" fill="#2563eb"/>
+<text x="42" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e293b">Tagsmith (SBCL)</text>
+<rect x="172.0" y="64" width="12" height="12" rx="3" fill="#059669"/>
+<text x="190.0" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e293b">TagLib C++ 2.3.2</text>
+<rect x="327.2" y="64" width="12" height="12" rx="3" fill="#d97706"/>
+<text x="345.2" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1e293b">Mutagen 1.48.1 (Python)</text>
+<line x1="128.0" y1="86" x2="128.0" y2="788" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="128.0" y="806" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#64748b">10 µs</text>
+<line x1="476.0" y1="86" x2="476.0" y2="788" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="476.0" y="806" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#64748b">100 µs</text>
+<line x1="824.0" y1="86" x2="824.0" y2="788" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+<text x="824.0" y="806" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" fill="#64748b">1.00 ms</text>
+<line x1="128" y1="86" x2="128" y2="788" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="116" y="122.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">FLAC</text>
+<rect x="128" y="92" width="158.3" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="293.3" y="103.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">28 µs</text>
+<rect x="128" y="111" width="146.7" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="281.7" y="122.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">26 µs</text>
+<rect x="128" y="130" width="276.0" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="411.0" y="141.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">62 µs</text>
+<text x="116" y="193.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">MP3</text>
+<rect x="128" y="163" width="235.2" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="370.2" y="174.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">47 µs</text>
+<rect x="128" y="182" width="189.3" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="324.3" y="193.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">35 µs</text>
+<rect x="128" y="201" width="429.7" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="564.7" y="212.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">172 µs</text>
+<text x="116" y="264.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">M4A (AAC)</text>
+<rect x="128" y="234" width="211.4" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="346.4" y="245.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">40 µs</text>
+<rect x="128" y="253" width="324.5" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="459.5" y="264.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">86 µs</text>
+<rect x="128" y="272" width="398.3" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="533.3" y="283.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">140 µs</text>
+<text x="116" y="335.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">Ogg Vorbis</text>
+<rect x="128" y="305" width="544.6" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="679.6" y="316.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">367 µs</text>
+<rect x="128" y="324" width="395.4" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="530.4" y="335.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">137 µs</text>
+<rect x="128" y="343" width="437.3" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="572.3" y="354.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">180 µs</text>
+<text x="116" y="406.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">Ogg Opus</text>
+<rect x="128" y="376" width="547.5" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="682.5" y="387.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">374 µs</text>
+<rect x="128" y="395" width="381.1" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="516.1" y="406.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">124 µs</text>
+<rect x="128" y="414" width="432.8" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="567.8" y="425.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">175 µs</text>
+<text x="116" y="477.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">WAV</text>
+<rect x="128" y="447" width="224.9" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="359.9" y="458.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">44 µs</text>
+<rect x="128" y="466" width="199.8" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="334.8" y="477.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">38 µs</text>
+<rect x="128" y="485" width="437.1" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="572.1" y="496.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">180 µs</text>
+<text x="116" y="548.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">AIFF</text>
+<rect x="128" y="518" width="230.3" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="365.3" y="529.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">46 µs</text>
+<rect x="128" y="537" width="186.3" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="321.3" y="548.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">34 µs</text>
+<rect x="128" y="556" width="431.7" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="566.7" y="567.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">174 µs</text>
+<text x="116" y="619.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">WavPack</text>
+<rect x="128" y="589" width="239.6" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="374.6" y="600.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">49 µs</text>
+<rect x="128" y="608" width="158.3" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="293.3" y="619.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">28 µs</text>
+<rect x="128" y="627" width="305.5" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="440.5" y="638.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">76 µs</text>
+<text x="116" y="690.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#334155">WMA (ASF)</text>
+<rect x="128" y="660" width="249.2" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="384.2" y="671.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">52 µs</text>
+<rect x="128" y="679" width="252.0" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="387.0" y="690.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">53 µs</text>
+<rect x="128" y="698" width="285.7" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="420.7" y="709.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">66 µs</text>
+<rect x="14" y="724" width="892" height="67" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+<text x="116" y="761.5" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">All Formats</text>
+<rect x="128" y="731" width="235.2" height="15" rx="3" fill="#2563eb" opacity="0.92"/>
+<text x="370.2" y="742.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">47 µs</text>
+<rect x="128" y="750" width="199.8" height="15" rx="3" fill="#059669" opacity="0.92"/>
+<text x="334.8" y="761.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">38 µs</text>
+<rect x="128" y="769" width="429.6" height="15" rx="3" fill="#d97706" opacity="0.92"/>
+<text x="564.6" y="780.5" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#1e293b">172 µs</text>
+<text x="476.0" y="828" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569">Median read + artwork extraction time per file — log scale (lower is better)</text>
+</svg>
