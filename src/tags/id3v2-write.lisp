@@ -811,22 +811,30 @@ and COMPRESSED flag (reusing RAW-COMPRESSED zlib bytes when PAYLOAD was not modi
                                 #(0)
                                 (subseq payload 4))))))
 
+(defparameter +id3v22-obsolete-frames+ '("EQU" "RVA" "LNK" "TRD" "TSI"))
+(defparameter +id3v23-obsolete-frames+ '("EQUA" "RVAD" "TRDA" "TSIZ"))
+
 (defun id3v2-upgrade-target-id (raw-id source-version)
-  "Map a raw v2.2 (3-char) or v2.3 (4-char) frame ID to its v2.4 ID, refusing incompatible frames."
+  "Map a raw v2.2 (3-char) or v2.3 (4-char) frame ID to its v2.4 ID, or :DROP for obsolete
+non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true; refuses incompatible frames."
   (ecase source-version
     (2
      (cond
        ((string= raw-id "CRM")
         (unsupported-update "Encrypted ID3v2.2 CRM frame cannot be upgraded to ID3v2.4"))
-       ((member raw-id '("EQU" "RVA" "LNK" "TRD" "TSI") :test #'string=)
-        (unsupported-update (format nil "ID3v2.2 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id)))
+       ((member raw-id +id3v22-obsolete-frames+ :test #'string=)
+        (if *drop-obsolete-id3v2-frames*
+            :drop
+            (unsupported-update (format nil "ID3v2.2 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id))))
        (t
         (or (gethash raw-id +id3v22-frame-ids+)
             (unsupported-update (format nil "Unknown ID3v2.2 frame ~A cannot be upgraded to ID3v2.4" raw-id))))))
     (3
      (cond
-       ((member raw-id '("EQUA" "RVAD" "TRDA" "TSIZ") :test #'string=)
-        (unsupported-update (format nil "ID3v2.3 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id)))
+       ((member raw-id +id3v23-obsolete-frames+ :test #'string=)
+        (if *drop-obsolete-id3v2-frames*
+            :drop
+            (unsupported-update (format nil "ID3v2.3 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id))))
        ((string= raw-id "IPLS") "TIPL")
        (t raw-id)))))
 
@@ -845,32 +853,34 @@ and COMPRESSED flag (reusing RAW-COMPRESSED zlib bytes when PAYLOAD was not modi
         (malformed "Reserved ID3v2 frame flags are set"))
       (when (logbitp 6 format-flags)
         (unsupported-update "Encrypted ID3v2 frames cannot be upgraded to ID3v2.4")))
-    (let* ((target-id (id3v2-upgrade-target-id raw-id source-version))
-           (compressed-p (and (= source-version 3) (logbitp 7 format-flags)))
-           (group-p (and (= source-version 3) (logbitp 5 format-flags)))
-           (prefix (+ header-length (if compressed-p 4 0)))
-           (group (when group-p
-                    (when (>= prefix (length bytes))
-                      (malformed "Truncated ID3v2 frame format data"))
-                    (aref bytes prefix)))
-           (raw-compressed (when compressed-p
-                             (let ((data-start (+ prefix (if group-p 1 0))))
-                               (when (> data-start (length bytes))
-                                 (malformed "Truncated ID3v2 frame format data"))
-                               (subseq bytes data-start))))
-           (frame (decode-id3v2-frame target-id bytes source-version format-flags
-                                      header-length (length bytes) nil))
-           (payload (subseq (id3v2-frame-octets frame)
-                            (id3v2-frame-start frame)
-                            (id3v2-frame-end frame))))
-      (make-id3v2-parsed-upgrade-frame
-       :target-id target-id
-       :status (if (= source-version 3) (ash status -1) 0)
-       :group group
-       :compressed-p compressed-p
-       :payload payload
-       :raw-compressed raw-compressed
-       :frame frame))))
+    (let ((target-id (id3v2-upgrade-target-id raw-id source-version)))
+      (when (eq target-id :drop)
+        (return-from parse-id3v2-frame-for-upgrade nil))
+      (let* ((compressed-p (and (= source-version 3) (logbitp 7 format-flags)))
+             (group-p (and (= source-version 3) (logbitp 5 format-flags)))
+             (prefix (+ header-length (if compressed-p 4 0)))
+             (group (when group-p
+                      (when (>= prefix (length bytes))
+                        (malformed "Truncated ID3v2 frame format data"))
+                      (aref bytes prefix)))
+             (raw-compressed (when compressed-p
+                               (let ((data-start (+ prefix (if group-p 1 0))))
+                                 (when (> data-start (length bytes))
+                                   (malformed "Truncated ID3v2 frame format data"))
+                                 (subseq bytes data-start))))
+             (frame (decode-id3v2-frame target-id bytes source-version format-flags
+                                        header-length (length bytes) nil))
+             (payload (subseq (id3v2-frame-octets frame)
+                              (id3v2-frame-start frame)
+                              (id3v2-frame-end frame))))
+        (make-id3v2-parsed-upgrade-frame
+         :target-id target-id
+         :status (if (= source-version 3) (ash status -1) 0)
+         :group group
+         :compressed-p compressed-p
+         :payload payload
+         :raw-compressed raw-compressed
+         :frame frame)))))
 
 (defun upgrade-id3v2-chap-payload (payload source-version)
   (let ((id-end (position 0 payload)))
@@ -979,7 +989,7 @@ and COMPRESSED flag (reusing RAW-COMPRESSED zlib bytes when PAYLOAD was not modi
 (defun upgrade-id3v2-frame-list-to-v24 (raw-frames source-version)
   "Upgrade RAW-FRAMES (a list of complete raw frame byte vectors from SOURCE-VERSION 2 or 3)
 to a list of ID3v2.4 frame byte vectors, preserving untouched frames and order."
-  (let ((parsed (mapcar (lambda (raw) (parse-id3v2-frame-for-upgrade raw source-version)) raw-frames))
+  (let ((parsed (remove nil (mapcar (lambda (raw) (parse-id3v2-frame-for-upgrade raw source-version)) raw-frames)))
         (tyer-list nil) (tdat-list nil) (time-list nil) (tdrc-list nil)
         (tory-list nil) (tdor-list nil))
     (dolist (p parsed)

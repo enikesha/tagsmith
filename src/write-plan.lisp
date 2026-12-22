@@ -22,6 +22,7 @@
   (error 'unsupported-tag-update :path *tag-update-path* :reason reason :key key))
 
 (defvar *id3v2-version-upgrade-retry* nil)
+(defvar *drop-obsolete-id3v2-frames* nil)
 
 (defun id3v2-version-unsupported (reason &optional key)
   (when *id3v2-version-upgrade-retry*
@@ -31,6 +32,10 @@
 (defun check-upgrade-id3v2-option (upgrade-id3v2)
   (unless (member upgrade-id3v2 '(nil t :if-needed))
     (unsupported-update "Invalid :upgrade-id3v2 option; expected NIL, T, or :IF-NEEDED")))
+
+(defun check-drop-obsolete-id3v2-frames-option (drop-obsolete)
+  (unless (member drop-obsolete '(nil t))
+    (unsupported-update "Invalid :drop-obsolete-id3v2-frames option; expected NIL or T")))
 
 (defun update-conflict (reason &optional key)
   (error 'tag-update-conflict :path *tag-update-path* :reason reason :key key))

@@ -25,6 +25,7 @@
                              (if changes (caar changes) "PICTURE")))))))
 
 (defun update-tags (path patch &key (pictures nil pictures-supplied-p) (upgrade-id3v2 nil)
+                                 (drop-obsolete-id3v2-frames nil)
                                  output (output-if-exists :error) on-write)
   "Edit each named property across all stored tag representations, including hidden copies.
 Entries without values delete every occurrence. Preserve all unrelated properties and records.
@@ -33,18 +34,23 @@ removes all artwork) in the same atomic replacement; omitting :PICTURES leaves a
 UPGRADE-ID3V2 controls handling of existing ID3v2.2/v2.3 tags: NIL (default) preserves their version,
 :IF-NEEDED upgrades existing ID3v2.2/v2.3 tags to ID3v2.4 only when the patch or artwork requires
 ID3v2.4, and T always upgrades existing ID3v2.2/v2.3 tags to ID3v2.4 (including when PATCH is NIL).
+When DROP-OBSOLETE-ID3V2-FRAMES is T (default NIL), obsolete non-upgradable ID3v2.2/v2.3 frames
+removed by ID3v2.4 (EQU, RVA, LNK, TRD, TSI; EQUA, RVAD, TRDA, TSIZ) are dropped during an upgrade
+instead of refusing the update; encrypted and unknown frames are still refused.
 When OUTPUT is supplied, stages and publishes the updated file to OUTPUT instead of overwriting PATH
 (leaving PATH untouched); OUTPUT-IF-EXISTS (:ERROR default or :SUPERSEDE) controls collisions at OUTPUT.
 When ON-WRITE is supplied, invokes (FUNCALL ON-WRITE OCTETS START END) for each chunk written to the
 staged file, enabling zero-extra-read hashing while streaming.
 Return a fresh READ-AUDIO-FILE snapshot and whether a replacement was published. The caller must
 control the file and directory."
-  (let ((*tag-update-path* (or output path)))
+  (let ((*tag-update-path* (or output path))
+        (*drop-obsolete-id3v2-frames* drop-obsolete-id3v2-frames))
     (handler-bind ((malformed-file (lambda (condition)
                                      (unless (malformed-file-path condition)
                                        (setf (malformed-file-path condition) path)))))
       (check-tag-patch patch)
       (check-upgrade-id3v2-option upgrade-id3v2)
+      (check-drop-obsolete-id3v2-frames-option drop-obsolete-id3v2-frames)
       (unless (member output-if-exists '(:error :supersede))
         (unsupported-update "Invalid :output-if-exists option; expected :ERROR or :SUPERSEDE"))
       (let ((normalized-pictures (when pictures-supplied-p (normalize-write-pictures pictures))))
@@ -77,10 +83,12 @@ control the file and directory."
          :output-if-exists output-if-exists
          :on-write on-write)))))
 
-(defun update-pictures (path pictures &key (upgrade-id3v2 nil) output (output-if-exists :error) on-write)
+(defun update-pictures (path pictures &key (upgrade-id3v2 nil) (drop-obsolete-id3v2-frames nil)
+                                      output (output-if-exists :error) on-write)
   "Replace embedded artwork across all stored tag representations with PICTURES (a list of
 PICTURE structs, or NIL to remove all artwork). Preserve all text tags, unknown metadata, and
 encoded audio. UPGRADE-ID3V2 accepts NIL (default), :IF-NEEDED, or T. Return a fresh
 READ-AUDIO-FILE snapshot and whether a replacement was published."
   (update-tags path nil :pictures pictures :upgrade-id3v2 upgrade-id3v2
+                        :drop-obsolete-id3v2-frames drop-obsolete-id3v2-frames
                         :output output :output-if-exists output-if-exists :on-write on-write))
