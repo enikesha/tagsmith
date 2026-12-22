@@ -59,3 +59,30 @@
                (is (and candidate (equal "Retained" (tag (read-audio-file candidate) "TITLE"))))
                (is (equalp bytes (file-octets path))))
           (when candidate (delete-file candidate)))))))
+
+(test flac-write-to-distinct-output-and-on-write-stream
+  (let ((bytes (file-octets (fixture "flac-16-44.flac"))))
+    (with-write-copy (src bytes)
+      (let* ((dst (merge-pathnames "sub/out.flac" (uiop:pathname-directory-pathname src)))
+             (chunks nil))
+        (unwind-protect
+             (progn
+               (multiple-value-bind (file changed)
+                   (tagsmith:update-tags src '(("TITLE" "Streamed Out"))
+                                         :output dst
+                                         :on-write (lambda (buf start end)
+                                                     (push (subseq buf start end) chunks)))
+                 (is (eq t changed))
+                 (is (equal dst (tagsmith:audio-file-path file)))
+                 (is (equal "Streamed Out" (tag file "TITLE")))
+                 ;; Source file remains completely untouched
+                 (is (equalp bytes (file-octets src)))
+                 ;; Output file matches streamed bytes identically
+                 (let ((streamed (apply #'concatenate '(vector (unsigned-byte 8)) (nreverse chunks)))
+                       (written (file-octets dst)))
+                   (is (equalp streamed written)))
+                 ;; Refuses to overwrite existing output by default (:output-if-exists :error)
+                 (signals tagsmith:tag-update-conflict
+                   (tagsmith:update-tags src '(("TITLE" "Other")) :output dst))))
+          (ignore-errors (uiop:delete-file-if-exists dst))
+          (ignore-errors (uiop:delete-empty-directory (uiop:pathname-directory-pathname dst))))))))

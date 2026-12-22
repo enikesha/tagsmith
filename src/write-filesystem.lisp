@@ -16,31 +16,34 @@
     (unless (equal expected observed)
       (update-conflict "The source changed while preparing a tag update"))))
 
-(defun write-update-segments (output source segments candidate)
+(defun write-update-segments (output source segments candidate &optional on-write)
   (let ((buffer (make-array (* 256 1024) :element-type '(unsigned-byte 8))))
-    (dolist (segment segments)
-      (update-checkpoint :copy candidate)
-      (etypecase segment
-        (octets (write-sequence segment output))
-        (source-edit
-         (write-sequence
-          (funcall (source-edit-transform segment)
-                   (read-octets source (source-edit-start segment)
-                                (- (source-edit-end segment) (source-edit-start segment))))
-          output))
-        (source-range
-         (loop with end = (source-range-end segment)
-               for offset from (source-range-start segment) below end by (length buffer)
-               for length = (min (length buffer) (- end offset))
-               do (source-octets-into source offset buffer length)
-                  (write-sequence buffer output :end length)))))))
+    (flet ((emit (octets &optional (end (length octets)))
+             (write-sequence octets output :end end)
+             (when (and on-write (plusp end))
+               (funcall on-write octets 0 end))))
+      (dolist (segment segments)
+        (update-checkpoint :copy candidate)
+        (etypecase segment
+          (octets (emit segment))
+          (source-edit
+           (emit (funcall (source-edit-transform segment)
+                          (read-octets source (source-edit-start segment)
+                                       (- (source-edit-end segment) (source-edit-start segment))))))
+          (source-range
+           (loop with end = (source-range-end segment)
+                 for offset from (source-range-start segment) below end by (length buffer)
+                 for length = (min (length buffer) (- end offset))
+                 do (source-octets-into source offset buffer length)
+                    (emit buffer length))))))))
 
-(defun stage-tag-update (path source segments remember-candidate)
+(defun stage-tag-update (target source segments remember-candidate &optional on-write)
+  (ensure-directories-exist target)
   (uiop:with-temporary-file (:stream out :pathname candidate :direction :output :keep t
-                             :directory (uiop:pathname-directory-pathname path)
+                             :directory (uiop:pathname-directory-pathname target)
                              :prefix ".tagsmith-" :element-type '(unsigned-byte 8))
     (funcall remember-candidate candidate)
-    (write-update-segments out source segments candidate)
+    (write-update-segments out source segments candidate on-write)
     (update-checkpoint :close candidate)
     :close-stream
     (update-checkpoint :snapshot candidate)
@@ -48,30 +51,40 @@
       (with-source (source candidate)
         (read-audio-source source *tag-update-path*)))))
 
-(defun call-with-update-source (path update)
-  (let ((path (uiop:ensure-absolute-pathname
-               (translate-logical-pathname (merge-pathnames path)) #'uiop:getcwd))
-        (observation nil)
-        (candidate nil)
-        (publishing nil))
-    (when (find +nul-character+ (namestring path))
-      (error 'simple-file-error :pathname path :format-control "A path cannot contain a NUL"))
+(defun call-with-update-source (path update &key output (output-if-exists :error) on-write)
+  (let* ((path (uiop:ensure-absolute-pathname
+                (translate-logical-pathname (merge-pathnames path)) #'uiop:getcwd))
+         (target (if output
+                     (uiop:ensure-absolute-pathname
+                      (translate-logical-pathname (merge-pathnames output)) #'uiop:getcwd)
+                     path))
+         (distinct-output-p (not (null output)))
+         (observation nil)
+         (candidate nil)
+         (publishing nil))
+    (when (or (find +nul-character+ (namestring path))
+              (find +nul-character+ (namestring target)))
+      (error 'simple-file-error :pathname (if (find +nul-character+ (namestring target)) target path)
+             :format-control "A path cannot contain a NUL"))
     (unwind-protect
          (let ((snapshot
                  (with-source (source path)
                    (setf observation (update-source-observation path (source-size source)))
                    (funcall update source
                             (lambda (segments)
-                              (stage-tag-update path source segments
-                                                (lambda (temp) (setf candidate temp))))))))
+                              (stage-tag-update target source segments
+                                                (lambda (temp) (setf candidate temp))
+                                                on-write))))))
            (when candidate (update-checkpoint :rename candidate))
            (check-update-source path observation)
            (when candidate
+             (when (and distinct-output-p (eq output-if-exists :error) (probe-file target))
+               (update-conflict "The output path already exists"))
              (setf publishing t)
              (handler-case
                  (progn
                    (update-checkpoint :publish candidate)
-                   (uiop:rename-file-overwriting-target candidate path))
+                   (uiop:rename-file-overwriting-target candidate target))
                (error (condition)
                  (error 'tag-update-publication-error :path *tag-update-path* :pathname *tag-update-path*
                         :candidate (ignore-errors (probe-file candidate))
