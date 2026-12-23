@@ -195,7 +195,10 @@ satisfied by this APE tag."
     (when (and header
                (not (and (ape-footer-at-p header 0)
                          (= (u32le header 8) version)
-                         (= (u32le header 12) size)
+                         (or (= (u32le header 12) size)
+                             (and (= version 2000)
+                                  (= (u32le header 12) +ape-footer-size+)
+                                  (logbitp 29 (u32le header 20))))
                          (= (u32le header 16) count))))
       (malformed "APE header and footer disagree"))
     (when (and pictures-supplied-p (= version 2000))

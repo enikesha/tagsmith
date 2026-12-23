@@ -333,3 +333,27 @@
                (is (and candidate (equal "Retained" (tag (read-audio-file candidate) "TITLE"))))
                (is (equalp bytes (file-octets path))))
           (when candidate (delete-file candidate)))))))
+
+(test ape-write-repairs-header-size-32-quirk
+  (let* ((audio (wavpack-test-audio))
+         (tag (ape-test-tag (list (ape-item "Title" "Twig") (ape-item "Artist" "Caspar")) :header t)))
+    ;; Simulate old taggers that write size=32 in the APEv2 header while footer has real size
+    (replace tag (u32le 32) :start1 12)
+    (with-temporary-file (path (octets audio tag) :type "wv")
+      (multiple-value-bind (file changed)
+          (tagsmith:update-tags path '(("ALBUMARTIST" "Beck")))
+        (is-true changed)
+        (is (equal "Twig" (tag file "TITLE")))
+        (is (equal "Caspar" (tag file "ARTIST")))
+        (is (equal "Beck" (tag file "ALBUMARTIST"))))
+      ;; Verify written APEv2 header now agrees with footer size
+      (let* ((saved (file-octets path))
+             (footer-off (- (length saved) 32))
+             (footer-size (tagsmith::u32le saved (+ footer-off 12)))
+             (header-off (- (+ footer-off 32) footer-size 32)))
+        (is (> footer-size 32))
+        (is (= footer-size (tagsmith::u32le saved (+ header-off 12))))))
+    ;; Other header size mismatches (e.g. 99) are still rejected as malformed
+    (let ((bad (copy-seq tag)))
+      (replace bad (u32le 99) :start1 12)
+      (ape-test-refusal 'tagsmith:malformed-file (octets audio bad) '(("ALBUMARTIST" "Beck")) "wv"))))
