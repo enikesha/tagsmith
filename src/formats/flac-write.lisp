@@ -21,9 +21,8 @@
   (let ((layout (make-flac-write-layout))
         (blocks nil)
         (pictures nil)
-        (samples 0))
-    (loop with first-block = (+ stream-start 4)
-          for offset = first-block then end
+        (samples nil))
+    (loop for offset = (+ stream-start 4) then end
           for header = (read-octets source offset 4)
           for type = (logand #x7f (aref header 0))
           for length = (u24be header 1)
@@ -31,13 +30,12 @@
           for end = (+ start length)
           do (when (> end (source-size source))
                (malformed "FLAC metadata block at ~D ends beyond the file" offset))
-             (unless (eq (= offset first-block) (= type +flac-block-streaminfo+))
-               (malformed "FLAC must begin with exactly one STREAMINFO block"))
              (push (list type offset end) blocks)
              (cond
                ((= type +flac-block-streaminfo+)
                 (unless (= length 34)
                   (malformed "A FLAC STREAMINFO block must be exactly 34 bytes"))
+                (when samples (malformed "Multiple FLAC STREAMINFO blocks"))
                 (setf samples (ldb (byte 36 0) (u64be (read-octets source (+ start 10) 8) 0))))
                ((= type +flac-block-vorbis-comment+)
                 (when (flac-write-layout-comment-offset layout)
@@ -54,7 +52,8 @@
                   (push pic pictures)))
                ((= type 127) (malformed "Forbidden FLAC block type 127")))
           when (logbitp 7 (aref header 0))
-            do (let ((audio-end (nth-value 3 (read-trailing-tags source))))
+            do (unless samples (malformed "FLAC without a STREAMINFO block"))
+               (let ((audio-end (nth-value 3 (read-trailing-tags source))))
                  (unless (or (and (= end audio-end) (zerop samples))
                              (and (<= (+ end 2) audio-end)
                                   (let ((sync (u16be (read-octets source end 2) 0)))
@@ -63,7 +62,10 @@
                (setf (flac-write-layout-last-offset layout) offset
                      (flac-write-layout-last-type layout) type
                      (flac-write-layout-frames-start layout) end
-                     (flac-write-layout-blocks layout) (nreverse blocks)
+                     (flac-write-layout-blocks layout)
+                     ;; Some writers put a picture before STREAMINFO, which has to come first: a rewrite puts it there
+                     (stable-sort (nreverse blocks) #'> :key (lambda (block)
+                                                               (if (= (first block) +flac-block-streaminfo+) 1 0)))
                      (flac-write-layout-pictures layout) (nreverse pictures))
                (return layout))))
 

@@ -122,6 +122,10 @@ uses an appropriate existing or native tag. Unlisted properties remain intact in
 storage, including values hidden by higher-priority copies. No operation clears an entire
 tag set merely because the visible result would otherwise become empty.
 
+Some programs store artwork or comments before the `STREAMINFO` block, which the FLAC format wants first. Such
+files are read and written; an update that rewrites the FLAC blocks puts `STREAMINFO` in its place and keeps the
+order of the others. A file without `STREAMINFO`, or with several, is refused.
+
 Fixed-width ID3v1 cannot hold arbitrary Unicode, long text, or ordered multi-values;
 APEv1 is limited to single ASCII text values. When a requested value cannot be stored
 there exactly, its old targeted field is cleared and the exact values are stored in a

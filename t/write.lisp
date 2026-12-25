@@ -428,6 +428,52 @@
                                                             :initial-element 0) 255)
                         (nth-value 1 (split-test-flac (file-octets path)))))))))))
 
+;; Regression: Easy CD-DA Extractor puts the cover before STREAMINFO, and such files couldn't be tagged at all
+(test flac-write-puts-streaminfo-first
+  (multiple-value-bind (blocks frames) (split-test-flac (file-octets (fixture "flac-16-44.flac")))
+    (let* ((info (assoc 0 blocks))
+           (picture (cons 6 (octets (u32 3) (u32 9) "image/png" (u32 0) (u32 1) (u32 1) (u32 24) (u32 0) (u32 4) 1 2 3 4)))
+           (comment (cons 4 (test-vorbis-bytes "v" "TITLE=Old" "ARTIST=Keep")))
+           (padding (cons 1 (octets 0 0 0 0)))
+           (application (cons 2 (octets "test" 5 6)))
+           (id3 (id3v2-tag 4 (list (frame 4 "TIT2" (text-frame 3 "Old"))))))
+      (flet ((native (path)
+               (subseq (file-octets path) (search (octets "fLaC") (file-octets path)))))
+        (dolist (prefix (list (octets) id3))
+          (dolist (before (list (list picture) (list picture application) (list comment picture)))
+            (let* ((others (append before (remove-if (lambda (block) (member block before))
+                                                     (list comment picture application padding))))
+                   (original (octets prefix (test-flac-bytes (append before (list info) (nthcdr (length before) others))
+                                                             frames))))
+              (with-write-copy (path original)
+                ;; An update that changes nothing leaves the file as it is
+                (is (not (nth-value 1 (tagsmith:update-tags path '(("TITLE" "Old"))))))
+                (is (equalp original (file-octets path)))
+                (multiple-value-bind (file changed) (tagsmith:update-tags path '(("TITLE" "New")))
+                  (is (eq t changed))
+                  (is (equal "New" (tag file "TITLE")))
+                  (is (equal "Keep" (tag file "ARTIST")))
+                  (is (equalp (octets 1 2 3 4)
+                              (tagsmith:read-picture-data file (first (tagsmith:audio-file-pictures file))))))
+                (multiple-value-bind (rewritten new-frames) (split-test-flac (native path))
+                  (is (equalp info (first rewritten)))
+                  (is (equalp (remove 4 others :key #'car) (remove 4 (rest rewritten) :key #'car))
+                      "the other blocks keep their order")
+                  (is (equalp frames new-frames)))
+                ;; New artwork in place of the old
+                (tagsmith:update-pictures path nil)
+                (is (equal '(0) (subseq (mapcar #'car (split-test-flac (native path))) 0 1)))
+                (is (null (assoc 6 (split-test-flac (native path)))))))))))))
+
+(test flac-write-refuses-no-streaminfo-and-several
+  (multiple-value-bind (blocks frames) (split-test-flac (file-octets (fixture "flac-16-44.flac")))
+    (let ((info (assoc 0 blocks)) (comment (cons 4 (test-vorbis-bytes "v" "TITLE=Old"))))
+      (dolist (bad (list (list info info comment) (list info comment info) (list comment info info) (list comment)))
+        (let ((original (test-flac-bytes bad frames)))
+          (with-write-copy (path original)
+            (signals tagsmith:malformed-file (tagsmith:update-tags path '(("TITLE" "New"))))
+            (is (equalp original (file-octets path)))))))))
+
 (test flac-write-legacy-tags
   (multiple-value-bind (blocks frames) (split-test-flac (file-octets (fixture "flac-16-44.flac")))
     (let* ((plain (remove 4 blocks :key #'car))
