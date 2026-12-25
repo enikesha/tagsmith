@@ -19,3 +19,7 @@
 
 (defun read-source-range (source offset length)
   (read-stream-range source offset length))
+
+(defun copy-file-access (from to)
+  "Nothing here: the file TO keeps the access that new files get."
+  (declare (ignore from to)))

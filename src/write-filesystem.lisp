@@ -51,6 +51,10 @@
       (with-source (source candidate)
         (read-audio-source source *tag-update-path*)))))
 
+(defun exact-target (target)
+  "TARGET for RENAME-FILE, which gives a target without a type the type of the file it renames."
+  (if (pathname-type target) target (make-pathname :type :unspecific :defaults target)))
+
 (defun call-with-update-source (path update &key output (output-if-exists :error) on-write)
   (let* ((path (uiop:ensure-absolute-pathname
                 (translate-logical-pathname (merge-pathnames path)) #'uiop:getcwd))
@@ -75,7 +79,9 @@
                               (stage-tag-update target source segments
                                                 (lambda (temp) (setf candidate temp))
                                                 on-write))))))
-           (when candidate (update-checkpoint :rename candidate))
+           (when candidate
+             (unless distinct-output-p (copy-file-access path candidate))
+             (update-checkpoint :rename candidate))
            (check-update-source path observation)
            (when candidate
              (when (and distinct-output-p (eq output-if-exists :error) (probe-file target))
@@ -84,7 +90,7 @@
              (handler-case
                  (progn
                    (update-checkpoint :publish candidate)
-                   (uiop:rename-file-overwriting-target candidate target))
+                   (uiop:rename-file-overwriting-target candidate (exact-target target)))
                (error (condition)
                  (error 'tag-update-publication-error :path *tag-update-path* :pathname *tag-update-path*
                         :candidate (ignore-errors (probe-file candidate))

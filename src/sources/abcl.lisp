@@ -41,3 +41,7 @@
                (unless (plusp read) (malformed "read ~D of ~D octets at ~D" filled length offset))
                (incf filled read)))
     octets))
+
+(defun copy-file-access (from to)
+  "Nothing here: the file TO keeps the access that new files get."
+  (declare (ignore from to)))

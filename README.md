@@ -283,8 +283,9 @@ no-op. Use the returned snapshot for new picture offsets.
 The writer checks the input metadata layout, then stages the edit in a sibling file and publishes
 it with `uiop:rename-file-overwriting-target`. Encoded audio and unrelated embedded metadata are
 preserved; legacy text records may change when required to implement the logical patch.
-Replacement is atomic where the implementation allows it. Crash durability and filesystem metadata
-such as mode, ACLs, and extended attributes are not guaranteed. Use ordinary files under exclusive
+Replacement is atomic where the implementation allows it. On SBCL with native I/O the replaced file keeps
+its permissions and its group and owner, as far as the process may set them; with `:output`, and elsewhere, the
+new file has those of any new file. Crash durability, ACLs, and extended attributes are not guaranteed. Use ordinary files under exclusive
 access in a directory you control; do not use symlinks, multiple hard links, or managed files.
 
 ### Conditions

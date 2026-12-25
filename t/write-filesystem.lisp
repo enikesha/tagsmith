@@ -26,6 +26,44 @@
         (is (equal name (tagsmith:audio-file-path file)))
         (is (equal "Relative" (tag (read-audio-file path) "TITLE")))))))
 
+;; Regression: the staged file's type went to a target that has none, and the song itself stayed as it was
+(test flac-write-file-name-without-a-type
+  (let ((bytes (file-octets (fixture "flac-16-44.flac"))))
+    (uiop:with-temporary-file (:pathname near)
+      (let* ((folder (uiop:ensure-directory-pathname (format nil "~A-names" (uiop:native-namestring near))))
+             (files (lambda () (sort (mapcar #'uiop:native-namestring (uiop:directory-files folder)) #'string<))))
+        (ensure-directories-exist folder)
+        (unwind-protect
+             (dolist (name '("02 Song" "Live 5.11 Song" "Song [1]"))
+               (let ((path (uiop:parse-native-namestring (concatenate 'string (uiop:native-namestring folder) name)))
+                     (copy (uiop:parse-native-namestring (concatenate 'string (uiop:native-namestring folder) "copy of " name))))
+                 (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)) (write-sequence bytes out))
+                 (is (eq t (nth-value 1 (tagsmith:update-tags path '(("TITLE" "Untyped"))))))
+                 (is (equal "Untyped" (tag (read-audio-file path) "TITLE")))
+                 (is (equal (list (uiop:native-namestring path)) (funcall files)) "nothing beside it")
+                 (tagsmith:update-tags path '(("TITLE" "Copied")) :output copy)
+                 (is (equal "Copied" (tag (read-audio-file copy) "TITLE")))
+                 (is (= 2 (length (funcall files))))
+                 (delete-file path) (delete-file copy)))
+          (uiop:delete-directory-tree folder :validate t :if-does-not-exist :ignore))))))
+
+#+(and sbcl 64-bit (or darwin linux) (not tagsmith-portable-io))
+(test flac-write-keeps-permissions-and-group
+  (flet ((access (path)
+           (multiple-value-bind (ok device inode mode links uid gid) (sb-unix:unix-stat (uiop:native-namestring path))
+             (declare (ignore device inode links))
+             (and ok (list (logand mode #o7777) uid gid)))))
+    (dolist (mode '(#o664 #o600 #o764))
+      (with-write-copy (path (file-octets (fixture "flac-16-44.flac")))
+        (uiop:run-program (list "chmod" (format nil "~O" mode) (uiop:native-namestring path)))
+        ;; Any group this user is in besides the first, when there is one
+        (let ((other (second (uiop:split-string (string-right-trim '(#\Newline) (uiop:run-program "id -G" :output :string))))))
+          (when other (uiop:run-program (list "chgrp" other (uiop:native-namestring path)) :ignore-error-status t)))
+        (let ((before (access path)))
+          (is (= mode (first before)))
+          (is (eq t (nth-value 1 (tagsmith:update-tags path '(("TITLE" "Kept"))))))
+          (is (equal before (access path))))))))
+
 (test flac-write-stale-source
   (let ((bytes (file-octets (fixture "flac-16-44.flac"))))
     (with-write-copy (path bytes)

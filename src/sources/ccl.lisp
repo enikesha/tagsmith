@@ -43,3 +43,7 @@
 
 (defun read-source-range (source offset length)
   (read-source-range-into source offset (make-array length :element-type '(unsigned-byte 8)) length))
+
+(defun copy-file-access (from to)
+  "Nothing here: the file TO keeps the access that new files get."
+  (declare (ignore from to)))
