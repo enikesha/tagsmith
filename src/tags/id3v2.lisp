@@ -35,6 +35,7 @@
   (let ((table (make-hash-table :test 'equal)))
     (loop for (old new) on
           '("BUF" "RBUF" "CNT" "PCNT" "COM" "COMM" "CRA" "AENC" "ETC" "ETCO" "GEO" "GEOB" "IPL" "TIPL"
+            "GP1" "GRP1" "MVI" "MVIN" "MVN" "MVNM" ; Apple's
             "MCI" "MCDI" "MLL" "MLLT" "PIC" "APIC" "POP" "POPM" "REV" "RVRB" "SLT" "SYLT" "STC" "SYTC"
             "TAL" "TALB" "TBP" "TBPM" "TCM" "TCOM" "TCO" "TCON" "TCP" "TCMP" "TCR" "TCOP" "TDA" "TDAT"
             "TDY" "TDLY" "TEN" "TENC" "TFT" "TFLT" "TIM" "TIME" "TKE" "TKEY" "TLA" "TLAN" "TLE" "TLEN"
@@ -48,6 +49,9 @@
           do (setf (gethash old table) new))
     table)
   "ID3v2.2's three-character frame ids, as the ID3v2.4 ids of the same frames.")
+
+(defparameter +id3v22-apple-frame-ids+ '("GP1" "MVI" "MVN")
+  "Those of +ID3V22-FRAME-IDS+ that only Apple's programs know: they are read and upgraded, never written.")
 
 (defparameter +involved-people-keys+
   '(("ARRANGER" . "ARRANGER") ("ENGINEER" . "ENGINEER") ("PRODUCER" . "PRODUCER")
@@ -160,6 +164,108 @@ unsynchronised. FILE-OFFSET is where START is in the file, when the content is t
           (make-id3v2-frame id decoded 0 (length decoded) nil))
         (make-id3v2-frame id body at stop (and body-offset (+ body-offset at))))))
 
+(defun id3v2-frame-size (body offset version end)
+  "The size of the content of the frame whose header is at OFFSET in BODY, whose frames end by END."
+  (case version
+    (2 (u24be body (+ offset 3)))
+    (3 (u32be body (+ offset 4)))
+    (t (id3v24-frame-size body offset end))))
+
+;;; Slips of other programs that can be told for sure and put right without losing anything
+
+(defun id3v22-id-in-v23 (body offset)
+  "The ID3v2.3 id for the frame at OFFSET, if that has the ID3v2.2 one with a NUL after it, as iTunes wrote some."
+  (when (and (frame-id-p body offset 3) (zerop (aref body (+ offset 3))))
+    (gethash (latin-1-text body offset (+ offset 3)) +id3v22-frame-ids+)))
+
+(defun first-nonzero (octets start &optional (end (length octets)))
+  "Where OCTETS first have something other than a NUL from START on and before END, or NIL."
+  (declare (type octets octets) (type index start end) (optimize speed (safety 1)))
+  (loop for i of-type index from start below end
+        unless (zerop (aref octets i)) return i))
+
+(defun id3v2-padding-p (body offset)
+  "Whether BODY has only padding from OFFSET on: NULs, and after them perhaps what MP3ext fills it with,
+its name and version with a space after them, again and again up to the tag's end."
+  (let* ((start (first-nonzero body offset))
+         (name "MP3ext V")
+         (space (and start (octets-equal-p body start name)
+                     (position 32 body :start (+ start (length name))))))
+    (or (null start)
+        (and space
+             (loop with period = (- (1+ space) start)
+                   for i from start below (length body)
+                   for c = (aref body i)
+                   always (or (zerop c) (= c (aref body (+ start (mod (- i start) period))))))))))
+
+(defun repaired-id3v2-body (body version start)
+  "BODY, the octets of a tag after its header, whose frames begin at START, with what other programs
+are known to do wrong put right where nothing is lost by it: ID3v2.2 ids in an ID3v2.3 tag, MP3ext's
+name in the padding, NULs between two frames, and an empty frame whose id is none. It keeps its length.
+The second value is true if frames have moved in it.
+BODY itself is answered when nothing is wrong, when anything else is, and when a text frame after such
+a gap is there before it too: those may be left over from an older tag."
+  (declare (type octets body))
+  (let* ((end (length body))
+         (id-length (if (= version 2) 3 4))
+         (header-length (if (= version 2) 6 10))
+         (at start) (kept-from start)
+         (kept '())                     ; the (start . end) of what stays, the last first
+         (new-ids '()) (ids '()) (gap-p nil))
+    (labels ((give-up () (return-from repaired-id3v2-body body))
+             (new-id (offset) (and (= version 3) (id3v22-id-in-v23 body offset)))
+             (frame-at-p (offset)
+               (and (<= (+ offset header-length) end)
+                    (or (frame-id-p body offset id-length) (new-id offset))))
+             (skip-to (offset)
+               (push (cons kept-from at) kept)
+               (setf at offset kept-from offset gap-p t)))
+      (loop until (or (= at end) (id3v2-padding-p body at))
+            do (cond ((frame-at-p at)
+                      (let* ((new-id (new-id at))
+                             (id (or new-id (latin-1-text body at (+ at id-length))))
+                             (next (+ at header-length (id3v2-frame-size body at version end))))
+                        (when (or (> next end)
+                                  (and gap-p (char= (char id 0) #\T) (not (member id '("TXXX" "TXX") :test #'string=))
+                                       (member id ids :test #'string=)))
+                          (give-up))
+                        (when new-id (push (cons at new-id) new-ids))
+                        (push id ids)
+                        (setf at next)))
+                     ((zerop (aref body at))
+                      (let ((next (first-nonzero body at)))
+                        (if (frame-at-p next) (skip-to next) (give-up))))
+                     ((and (> version 2) (frame-at-p (+ at header-length))
+                           (not (first-nonzero body (+ at id-length) (+ at header-length))))
+                      (skip-to (+ at header-length)))
+                     (t (give-up))))
+      (push (cons kept-from at) kept)
+      (if (not (or gap-p new-ids (first-nonzero body at)))
+          body
+          (let ((source (copy-seq body))
+                (new (make-array end :element-type '(unsigned-byte 8) :initial-element 0))
+                (to start))
+            (loop for (offset . id) in new-ids
+                  do (replace source (map 'octets #'char-code id) :start1 offset))
+            (replace new source :end2 start)
+            (loop for (from . until) in (reverse kept)
+                  do (replace new source :start1 to :start2 from :end2 until)
+                     (incf to (- until from)))
+            (values new gap-p))))))
+
+(defun id3v2-body (raw version flags)
+  "The body of a tag from RAW, the octets after its header: unsynchronisation undone, and repaired as
+far as REPAIRED-ID3V2-BODY does. The second value is true if it still lies as in RAW."
+  (let* ((unsynchronised (and (< version 4) (logtest flags #x80)))
+         (body (if unsynchronised (unsynchronise raw 0 (length raw)) raw))
+         ;; Extended header: 2.3 gives its size after the size field, 2.4 including it
+         (start (if (and (> version 2) (logtest flags #x40) (>= (length body) 4))
+                    (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0))
+                    0)))
+    (multiple-value-bind (body moved)
+        (if (<= start (length body)) (repaired-id3v2-body body version start) body)
+      (values body (not (or unsynchronised moved))))))
+
 (defun id3v2-frames (body version flags body-offset)
   "The frames of a tag whose BODY (the octets after its header, unsynchronised already when the whole
 tag is) starts at BODY-OFFSET in the file, or NIL there when the body was unsynchronised. Frames that
@@ -177,10 +283,7 @@ are encrypted or have malformed encoded content are left out."
         (when (or (> (+ offset header-length) end) (not (frame-id-p body offset id-length)))
           (return))
         (let* ((id (latin-1-text body offset (+ offset id-length)))
-               (size (case version
-                       (2 (u24be body (+ offset 3)))
-                       (3 (u32be body (+ offset 4)))
-                       (t (id3v24-frame-size body offset end))))
+               (size (id3v2-frame-size body offset version end))
                (frame-flags (if (= version 2) 0 (u8 body (+ offset 9))))
                (start (+ offset header-length))
                (stop (+ start size)))
@@ -413,12 +516,12 @@ major version, as five values. NIL when there is no tag there; ID3v2 versions af
                      offset end (source-size source)))
         (if (not (<= 2 version 4))
             (values '() '() end '() version)
-            (let* ((body (read-octets source (+ offset +id3v2-header-size+) size :partial t))
-                   (unsynchronised (and (logtest flags #x80) (< version 4)))
-                   (frames (id3v2-frames (if unsynchronised (unsynchronise body 0 (length body)) body)
-                                         version flags
-                                         (unless unsynchronised (+ offset +id3v2-header-size+)))))
-              (multiple-value-bind (tags pictures chapters) (read-id3v2-tags frames version)
+            (multiple-value-bind (body as-in-file-p)
+                (id3v2-body (read-octets source (+ offset +id3v2-header-size+) size :partial t) version flags)
+              (multiple-value-bind (tags pictures chapters)
+                  (read-id3v2-tags (id3v2-frames body version flags
+                                                 (when as-in-file-p (+ offset +id3v2-header-size+)))
+                                   version)
                 (values tags pictures end chapters version))))))))
 
 (defun read-id3v2-chain (source offset &optional (limit (source-size source)))

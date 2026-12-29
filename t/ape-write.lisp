@@ -293,7 +293,6 @@
              (let* ((tag (ape-test-tag (list item) :header header)))
                (funcall change tag (- (length tag) 32))
                (ape-test-refusal condition (octets audio tag) patch "wv"))))
-      (refused 'tagsmith:malformed-file (lambda (tag footer) (setf (aref tag (+ footer 16)) 2)))
       (refused 'tagsmith:malformed-file (lambda (tag footer) (setf (aref tag (+ footer 16)) 0)))
       (refused 'tagsmith:malformed-file (lambda (tag footer) (declare (ignore footer)) (setf (aref tag 0) 200)))
       (refused 'tagsmith:malformed-file (lambda (tag footer) (declare (ignore footer)) (setf (aref tag 16) 9)) :header t)
@@ -357,3 +356,49 @@
     (let ((bad (copy-seq tag)))
       (replace bad (u32le 99) :start1 12)
       (ape-test-refusal 'tagsmith:malformed-file (octets audio bad) '(("ALBUMARTIST" "Beck")) "wv"))))
+
+(defun ape-test-tag-parts (path)
+  "The count in the footer of the APE tag that ends PATH, and how many items there really are; or NIL if
+these don't end at the footer."
+  (let* ((saved (file-octets path))
+         (footer (- (length saved) 32))
+         (at (- (+ footer 32) (tagsmith::u32le saved (+ footer 12))))
+         (items 0))
+    (loop while (< at footer)
+          do (setf at (+ 1 (position 0 saved :start (+ at 8)) (tagsmith::u32le saved at)))
+             (incf items))
+    (values (tagsmith::u32le saved (+ footer 16)) (and (= at footer) items))))
+
+(test ape-write-repairs-a-count-of-too-many-items
+  (dolist (more '(1 2))
+    (let* ((audio (wavpack-test-audio))
+           (tag (ape-test-tag (list (ape-item "Title" "Twig") (ape-item "Artist" "Caspar")) :header t)))
+      (dolist (end (list 0 (- (length tag) 32))) (replace tag (u32le (+ 2 more)) :start1 (+ end 16)))
+      (with-temporary-file (path (octets audio tag) :type "wv")
+        (let ((file (tagsmith:update-tags path '(("GENRE" "Rock")))))
+          (is (equal '("Twig" "Caspar" "Rock") (mapcar (lambda (key) (tag file key)) '("TITLE" "ARTIST" "GENRE")))))
+        (is (equal '(3 3) (multiple-value-list (ape-test-tag-parts path))))
+        (is (equalp audio (subseq (file-octets path) 0 (length audio)))))))
+  ;; Fewer than it holds, or something after the last item: what that is can't be told
+  (let ((few (ape-test-tag (list (ape-item "Title" "Twig") (ape-item "Artist" "Caspar")) :header t))
+        (rest (ape-test-tag (list (ape-item "Title" "Twig") (octets 1 2 3)) :header t)))
+    (dolist (end (list 0 (- (length few) 32))) (replace few (u32le 1) :start1 (+ end 16)))
+    (dolist (bad (list few rest))
+      (ape-test-refusal 'tagsmith:malformed-file (octets (wavpack-test-audio) bad) '(("GENRE" "Rock")) "wv"))))
+
+(test ape-write-repairs-a-last-cover-one-octet-short
+  (flet ((cover (key flags) (let ((value (octets "Back.jpg" 0 +upgrade-test-jpeg+)))
+                              (octets (u32le (1+ (length value))) (u32le flags) key 0 value)))
+         (tagged (&rest items) (octets (wavpack-test-audio) (ape-test-tag items :header t))))
+    (with-temporary-file (path (tagged (ape-item "Title" "Twig") (cover "Cover Art (Back)" 2)) :type "wv")
+      (flet ((cover-of (file) (let ((pictures (tagsmith:audio-file-pictures file)))
+                                (and (= 1 (length pictures)) (tagsmith:read-picture-data file (first pictures))))))
+        (is (equalp +upgrade-test-jpeg+ (cover-of (read-audio-file path))))
+        (let ((file (tagsmith:update-tags path '(("GENRE" "Rock")))))
+          (is (equal '("Twig" "Rock") (list (tag file "TITLE") (tag file "GENRE"))))
+          (is (equalp +upgrade-test-jpeg+ (cover-of file))))
+        (is (equal '(3 3) (multiple-value-list (ape-test-tag-parts path))))))
+    ;; Of a text, or of a cover with more after it, something may be missing
+    (dolist (bad (list (tagged (ape-item "Title" "Twig") (cover "Comment" 0))
+                       (tagged (cover "Cover Art (Back)" 2) (ape-item "Title" "Twig"))))
+      (ape-test-refusal 'tagsmith:malformed-file bad '(("GENRE" "Rock")) "wv"))))

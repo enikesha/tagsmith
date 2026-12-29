@@ -172,6 +172,20 @@ descriptions (valid Unicode without NUL, no leading or trailing spaces, and not 
 key). Unsupported or encrypted layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported:
 the format does not define a compression scheme. Refusal leaves the source unchanged.
 
+Some programs are known to write ID3v2 and APE tags wrongly in ways that can be told for sure. These
+are read as they were meant, and are put right when the tag is written, as nothing is lost by it:
+
+- ID3v2.2 frame ids with a NUL after them in an ID3v2.3 tag (iTunes: `TCP`, `TSS`)
+- the name that MP3ext fills a tag's padding with
+- NULs between two ID3v2 frames, and a frame without content whose id is none, when every frame after
+  them is whole and no text frame there is in the tag before them too
+- an APE footer that counts more items than there are, when the last one ends where the footer begins
+- a cover as the last APE item whose size is one octet too many
+- an APE header that gives its own size as the tag's
+
+Anything else that is wrong is refused with `malformed-file`. Apple's ID3v2.2 frames `GP1`, `MVN` and
+`MVI` are read and upgraded to `GRP1`, `MVNM` and `MVIN`, but not written in ID3v2.2.
+
 MP4/M4A/M4B files carrying at least one unencrypted audio track (including AAC, ALAC, MP3,
 AC-3, E-AC-3, FLAC, and Opus), multi-track layouts (such as chapter text or video tracks), and
 verified fragmented/indexed layouts (`mvex`, `sidx`, `moof`, `mfra`) are writable. Named

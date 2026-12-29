@@ -160,6 +160,13 @@ counting its header when it has one."
         (flags (u32le octets (+ offset 20))))
     (- (+ offset +ape-footer-size+) size (if (logtest flags #x80000000) +ape-footer-size+ 0))))
 
+(defun ape-item-value-end (start size flags key end last-p)
+  "Where the value of SIZE at START ends, of the item FLAGS and KEY in a tag whose items end at END; or
+NIL if that is past END. Some taggers give the cover they write last a size of one octet too many."
+  (let ((value-end (+ start size)))
+    (cond ((<= value-end end) value-end)
+          ((and last-p (= value-end (1+ end)) (= 1 (ldb (byte 2 1) flags)) (ape-picture-key-p key)) end))))
+
 (defun edit-ape-properties (source footer-offset patch
                             &key additions pictures (pictures-supplied-p nil))
   "Edits the properties PATCH names in the APE tag whose footer is at FOOTER-OFFSET, and appends those of
@@ -210,16 +217,20 @@ satisfied by this APE tag."
         (when pictures (validate-ape-pictures pictures))
         (setf pictures-change-p t)))
     (dotimes (index count)
+      ;; Some taggers count more items than they write. None is missing if the last ends where the footer begins
+      (when (and (plusp index) (= offset (length body))) (return))
       (unless (<= (+ offset 9) (length body)) (malformed "Truncated APE item header"))
       (let* ((length (u32le body offset))
-             (flags (u32le body (+ offset 4)))
+             (flags (if (= version 1000) 0 (u32le body (+ offset 4))))
              (key-end (position 0 body :start (+ offset 8)))
              (value-start (and key-end (1+ key-end)))
-             (end (and value-start (+ value-start length))))
-        (unless (and end (<= end (length body))) (malformed "Truncated APE item"))
-        (let* ((item-key (latin-1-text body (+ offset 8) key-end))
-               (key (ape-key item-key))
-               (kind (if (= version 1000) 0 (ldb (byte 2 1) flags)))
+             (item-key (and key-end (latin-1-text body (+ offset 8) key-end)))
+             (end (and value-start (ape-item-value-end value-start length flags item-key (length body)
+                                                       (= index (1- count))))))
+        (unless end (malformed "Truncated APE item"))
+        (store-u32le body offset (- end value-start))
+        (let* ((key (ape-key item-key))
+               (kind (ldb (byte 2 1) flags))
                (text-p (zerop kind))
                (picture-item-p (and (= kind 1) (ape-picture-key-p item-key)))
                (entry (and text-p (assoc key patch :test #'equal)))
@@ -279,33 +290,34 @@ satisfied by this APE tag."
            (offset 0)
            (texts '())
            (pictures '()))
-      (loop repeat count
+      (loop for index below count
             while (< (+ offset 8) end)
             do (let* ((value-size (u32le items offset))
                       (flags (if (= (u32le footer 8) 1000) 0 (u32le items (+ offset 4))))
                       (key-start (+ offset 8))
                       (key-end (or (position 0 items :start key-start :end end) end))
+                      (key (latin-1-text items key-start key-end))
                       (value-start (1+ key-end))
-                      (value-end (+ value-start value-size)))
-                 (when (> value-end end) (return))
-                 (let ((key (latin-1-text items key-start key-end)))
-                   (case (ldb (byte 2 1) flags)
-                     (0 (push (cons (string-upcase key) (decode-texts items value-start value-end :utf-8))
-                              texts))
-                     (1 (when (ape-picture-key-p key)
-                          ;; A file name/description, a NUL, then the picture
-                          (let* ((nul (position 0 items :start value-start :end value-end))
-                                 (prefix (if nul (decode-text items value-start nul :utf-8) ""))
-                                 (data-start (if nul (1+ nul) value-start))
-                                 (canonical-p (rassoc key +ape-picture-types+ :test #'string-equal))
-                                 (mime (or (infer-picture-mime-type items data-start value-end)
-                                           (mime-type-from-filename prefix))))
-                            (push (make-picture :type (ape-picture-type-for-key key)
-                                                :mime-type mime
-                                                :description (if canonical-p prefix key)
-                                                :offset (+ items-start data-start)
-                                                :size (- value-end data-start))
-                                  pictures))))))
+                      (value-end (or (ape-item-value-end value-start value-size flags key end
+                                                         (= index (1- count)))
+                                     (return))))
+                 (case (ldb (byte 2 1) flags)
+                   (0 (push (cons (string-upcase key) (decode-texts items value-start value-end :utf-8))
+                            texts))
+                   (1 (when (ape-picture-key-p key)
+                        ;; A file name/description, a NUL, then the picture
+                        (let* ((nul (position 0 items :start value-start :end value-end))
+                               (prefix (if nul (decode-text items value-start nul :utf-8) ""))
+                               (data-start (if nul (1+ nul) value-start))
+                               (canonical-p (rassoc key +ape-picture-types+ :test #'string-equal))
+                               (mime (or (infer-picture-mime-type items data-start value-end)
+                                         (mime-type-from-filename prefix))))
+                          (push (make-picture :type (ape-picture-type-for-key key)
+                                              :mime-type mime
+                                              :description (if canonical-p prefix key)
+                                              :offset (+ items-start data-start)
+                                              :size (- value-end data-start))
+                                pictures)))))
                  (setf offset value-end)))
       ;; In the order of their keys, as TagLib keeps them, so that where two items come to one property
       ;; (DATE, and YEAR read as DATE) the same one comes first

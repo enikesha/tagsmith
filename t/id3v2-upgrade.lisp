@@ -628,3 +628,71 @@
               (tagsmith:unsupported-tag-update () (setf caught t)))
             (is (eq t caught) "Expected ~A to remain refused" bad-id)
             (is (equalp bytes (file-octets path)))))))))
+
+;;; Tags with what other programs are known to do wrong
+
+(defun check-id3v2-repaired (bytes expected &key (pictures 0))
+  "BYTES, an MP3, reads as EXPECTED, an alist of texts, keeps all that when GENRE is written, with and
+without an upgrade, and its audio."
+  (dolist (upgrade '(nil t))
+    (with-temporary-file (path bytes :type "mp3")
+      (flet ((check (file)
+               (loop for (key . value) in expected do (is (equal value (tag file key)) "~A: ~S" key (tag file key)))
+               (is (= pictures (length (tagsmith:audio-file-pictures file))))
+               (dolist (picture (tagsmith:audio-file-pictures file))
+                 (is (equalp +upgrade-test-jpeg+ (tagsmith:read-picture-data file picture))))))
+        (check (read-audio-file path))
+        (let ((file (tagsmith:update-tags path '(("GENRE" "Dub")) :upgrade-id3v2 upgrade)))
+          (check file)
+          (is (equal "Dub" (tag file "GENRE"))))
+        (is (equalp (audio) (upgrade-test-audio-tail path)))))))
+
+(defun check-id3v2-refused (bytes)
+  "BYTES, an MP3, isn't written, but what its tag has before the fault is read."
+  (with-temporary-file (path bytes :type "mp3")
+    (is (equal "One" (tag (read-audio-file path) "TITLE")))
+    (signals tagsmith:malformed-file (tagsmith:update-tags path '(("GENRE" "Dub")) :upgrade-id3v2 t))
+    (is (equalp bytes (file-octets path)))))
+
+(test id3v2-repairs-what-loses-nothing
+  (flet ((title () (frame 3 "TIT2" (text-frame 0 "One")))
+         (artist () (frame 3 "TPE1" (text-frame 0 "Two")))
+         (cover () (frame 3 "APIC" (octets 0 "image/jpeg" 0 3 0 +upgrade-test-jpeg+)))
+         (tagged (version &rest frames) (octets (id3v2-tag version frames) (audio)))
+         (padded (text) (octets (id3v2-tag 3 (list (frame 3 "TIT2" (text-frame 0 "One")) (zeros 2) (octets text)) :padding 0)
+                                (audio))))
+    ;; iTunes and GarageBand: ID3v2.2 ids in ID3v2.3
+    (check-id3v2-repaired (tagged 3 (title) (frame 3 (octets "TCP" 0) (text-frame 0 "1"))
+                                  (frame 3 (octets "TSS" 0) (text-frame 0 "GarageBand")) (artist))
+                          '(("TITLE" . "One") ("ARTIST" . "Two") ("COMPILATION" . "1") ("ENCODING" . "GarageBand")))
+    ;; NULs between frames, and a frame that is none and empty; what comes after has moved, a cover too
+    (dolist (gap (list (zeros 5) (zeros 300) (octets #xff #xff #x90 #x64 0 0 0 0 0 0)))
+      (check-id3v2-repaired (tagged 3 (title) gap (artist) (cover)) '(("TITLE" . "One") ("ARTIST" . "Two")) :pictures 1)
+      (check-id3v2-repaired (octets (id3v2-tag 3 (list (title) gap (cover) (artist)) :unsynchronise t) (audio))
+                            '(("TITLE" . "One") ("ARTIST" . "Two")) :pictures 1))
+    ;; MP3ext's name in the padding, the last one cut off
+    (check-id3v2-repaired (padded "MP3ext V3.4.23(unicode) MP3ext V3.4.23(unicode) MP3ext V3.") '(("TITLE" . "One")))
+    (check-id3v2-repaired (padded "MP3ext V3.4.23(unicode) ") '(("TITLE" . "One")))
+    ;; A tag that isn't changed itself, after one that is
+    (check-id3v2-repaired (octets (id3v2-tag 3 (list (title))) (tagged 4 (frame 4 "TPE1" (text-frame 3 "Two")) (zeros 9)
+                                                                       (frame 4 "TALB" (text-frame 3 "Three"))))
+                          '(("TITLE" . "One") ("ARTIST" . "Two") ("ALBUM" . "Three")))
+    ;; Not these: something would be lost, or can't be told
+    (dolist (bad (list (tagged 3 (title) (frame 3 "Date" (text-frame 0 "1975")) (artist)) ; an unknown one with content
+                       (tagged 3 (title) (frame 3 (octets "QQQ" 0) (text-frame 0 "1")) (artist))
+                       (tagged 3 (title) (zeros 5) (frame 3 "TIT2" (text-frame 0 "Older")))
+                       (tagged 3 (title) (octets #xff #xff #x90 #x64 0 0 0 0 0 0) (title))
+                       (tagged 3 (title) (zeros 3) (octets "PeakValue") (artist))
+                       (tagged 3 (title) (zeros 5) (octets "TPE1" (u32 9999) 0 0 "x"))
+                       (padded "MP3ext V3.4.23(unicode) and more")
+                       (padded "Some other text")))
+      (check-id3v2-refused bad))))
+
+(test id3v22-apple-frames-are-read-and-upgraded
+  (let ((tag (id3v2-tag 2 (list (frame 2 "TT2" (text-frame 0 "One")) (frame 2 "GP1" (text-frame 0 "Suite"))
+                                (frame 2 "MVN" (text-frame 0 "Largo")) (frame 2 "MVI" (text-frame 0 "2"))))))
+    (check-id3v2-repaired (octets tag (audio)) '(("TITLE" . "One") ("GROUPING" . "Suite") ("MOVEMENTNAME" . "Largo")
+                                                 ("MOVEMENTNUMBER" . "2")))
+    (with-temporary-file (path (octets tag (audio)) :type "mp3")
+      (tagsmith:update-tags path '(("TITLE" "New")) :upgrade-id3v2 t)
+      (dolist (id '("GRP1" "MVNM" "MVIN")) (is (not (null (search (octets id) (file-octets path)))))))))
