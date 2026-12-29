@@ -648,6 +648,53 @@
     (with-temporary-file (path mp3 :type "mp3")
       (signals tagsmith:unsupported-tag-update (tagsmith:update-tags path nil :best-effort-dates :maybe)))))
 
+(test overwritten-id3v2-frames-are-dropped-when-asked-to
+  (let* ((mp3 (file-octets (fixture "mp3-mono-bare.mp3")))
+         (gap (octets 0 0 0 0 0 0)) (zeros (make-array 500 :element-type '(unsigned-byte 8) :initial-element 0))
+         (cut (octets 14 0 0 0 "eakValue" 0 161 127 0 0)))
+    (dolist (version '(3 4))
+      (let ((private (frame version "PRIV" (octets "AverageLevel" 0 123 32 0 0))) (artist (frame version "TPE1" (text-frame 0 "Artist"))))
+        (flet ((tagged (&rest rest)
+                 (octets (id3v2-tag version (append (list (frame version "TIT2" (text-frame 0 "Title"))
+                                                          (frame version "TPE1" (text-frame 1 "Artist"))
+                                                          (frame version "PRIV" (octets "Mine" 0 1 2 3)))
+                                                    rest))
+                         mp3)))
+          ;; Left by an older tag, and all said by this one
+          (dolist (rest (list (list gap cut private artist artist zeros) (list gap cut private zeros) (list gap cut artist)))
+            (let ((bytes (apply #'tagged rest)))
+              (with-temporary-file (path bytes :type "mp3")
+                (signals tagsmith:malformed-file (tagsmith:update-tags path '(("GENRE" "Rock"))))
+                (is (equalp bytes (file-octets path)))
+                (let ((file (tagsmith:update-tags path '(("GENRE" "Rock" "Metal")) :upgrade-id3v2 :if-needed :drop-overwritten-id3v2-frames t)))
+                  (is (equal '("Title" "Artist" "Rock") (mapcar (lambda (key) (tagsmith:tag file key)) '("TITLE" "ARTIST" "GENRE")))))
+                (let ((written (file-octets path)))
+                  (is (search (octets "Mine" 0 1 2 3) written) "a private frame of its own stays")
+                  (is (not (search (octets "eakValue") written)))
+                  (is (equalp mp3 (upgrade-test-audio-tail path))))
+                ;; And needs no option any more
+                (finishes (tagsmith:update-tags path '(("GENRE" "Jazz")))))))
+          ;; Which may be worth something, or is no rest of a tag
+          (loop for (what . rest) in
+                (list (list "another text" gap cut (frame version "TPE1" (text-frame 0 "Somebody else")) zeros)
+                      (list "a text that the tag hasn't" gap cut artist (frame version "TALB" (text-frame 0 "Album")) zeros)
+                      (list "a picture" gap cut artist (frame version "APIC" (octets 0 "image/png" 0 3 0 1 2 3)) zeros)
+                      (list "whole frames after a gap" gap artist private zeros)
+                      (list "no frame" gap cut zeros)
+                      (list "nine octets of sound" gap (octets 11 112 211 62 24 193 128 9 127))
+                      (list "sound" gap mp3)
+                      (list "sound after a rest" gap cut artist mp3)
+                      (list "more than the end of a frame" gap (make-array 80 :element-type '(unsigned-byte 8) :initial-element 7) artist zeros)
+                      (list "something after the frames" gap cut artist zeros (octets 1)))
+                for bytes = (apply #'tagged rest)
+                do (with-temporary-file (path bytes :type "mp3")
+                     (handler-case (progn (tagsmith:update-tags path '(("GENRE" "Rock")) :drop-overwritten-id3v2-frames t)
+                                          (fail "~A was dropped" what))
+                       (tagsmith:malformed-file () (is (equalp bytes (file-octets path)) what)))))
+          (with-temporary-file (path (tagged) :type "mp3")
+            (signals tagsmith:unsupported-tag-update
+              (tagsmith:update-tags path nil :drop-overwritten-id3v2-frames :maybe))))))))
+
 (test id3v2-upgrade-drop-obsolete-frames-opt-in
   (let ((mp3 (file-octets (fixture "mp3-mono-bare.mp3"))))
     ;; ID3v2.2 with obsolete RVA / EQU / TSI / TRD / LNK: refused by default, dropped when opted in

@@ -179,6 +179,11 @@ file than keep every word of its old dates. Without it any of these refuses the 
 - a day or time that isn't one, or without a year: it is dropped, and a text without any year is too, but for `0000` and the
   like, which stay as they do without the option when there is no other date
 
+`:drop-overwritten-id3v2-frames t` is for ID3v2.3 and 2.4 tags that a program has written over an older, longer one without
+clearing the rest. What is left stands in the tag's empty space, where no reader looks, and refuses the update without the
+option. With it the rest is dropped if it is the end of one frame and then only whole ones, each a `PRIV` frame or a text that the
+tag itself has too. Anything else is still refused, such as other texts, a picture, or sound that a wrong tag size covers.
+
 Custom `TXXX`/`TXX` keys must round-trip as ID3v2
 descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another
 key). Unsupported or encrypted layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported:

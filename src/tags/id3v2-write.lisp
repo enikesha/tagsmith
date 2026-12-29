@@ -460,6 +460,48 @@
                (unless (= at size) (malformed "Unexpected ID3v2.4 extended header bytes")))))
           size))))
 
+;;; What an older, longer tag has left behind the frames of the one written over it
+
+(defparameter +longest-cut-id3v2-frame+ 64
+  "How many octets there may be before the first whole frame of an overwritten tag: the end of the frame that was cut.")
+
+(defun whole-id3v2-frames-end (body start version)
+  "Where the frames that begin at START of BODY end, if there are some, all whole and without flags, and only zeros after them."
+  (let ((at start) (size (length body)))
+    (loop while (and (< at size) (plusp (aref body at)))
+          do (unless (and (<= (+ at 10) size) (frame-id-p body at 4) (zerop (aref body (+ at 8))) (zerop (aref body (+ at 9))))
+               (return-from whole-id3v2-frames-end nil))
+             (let ((frame-size (if (= version 3) (u32be body (+ at 4)) (id3v24-frame-size body at size))))
+               (setf at (+ at 10 frame-size))
+               (when (or (zerop frame-size) (> at size)) (return-from whole-id3v2-frames-end nil))))
+    (and (> at start) (loop for i from at below size always (zerop (aref body i))) at)))
+
+(defun overwritten-id3v2-frames-p (body start at version)
+  "Whether what is in BODY from AT on, where its frames from START end with a zero, is the rest of an older tag and says nothing
+that they don't: the end of one frame, and then whole ones, each a program's private one (PRIV) or a text that is among the
+tag's own too. Anything else may be worth keeping: frames after a gap, a picture, or the sound itself, if the tag's size is wrong."
+  (let ((rest (position-if #'plusp body :start at)))
+    (when (and rest (>= version 3))
+      (let* ((first (loop for first from (1+ rest) to (min (+ rest +longest-cut-id3v2-frame+) (1- (length body)))
+                          when (and (plusp (aref body first)) (whole-id3v2-frames-end body first version)) return first))
+             (own (id3v2-frames (subseq body start at) version 0 nil)))
+        (and first
+             (not (whole-id3v2-frames-end body rest version))
+             (loop for frame in (id3v2-frames (subseq body first (whole-id3v2-frames-end body first version)) version 0 nil)
+                   for id = (id3v2-frame-id frame)
+                   always (or (string= id "PRIV")
+                              (and (char= (char id 0) #\T)
+                                   (find-if (lambda (other)
+                                              (and (string= id (id3v2-frame-id other)) (equal (frame-texts frame) (frame-texts other))))
+                                            own)
+                                   t))))))))
+
+(defun check-id3v2-padding (body start at version)
+  "Refuses the tag unless there is nothing in BODY from AT on, where its frames from START end with a zero."
+  (unless (or (every #'zerop (subseq body at))
+              (and *drop-overwritten-id3v2-frames* (overwritten-id3v2-frames-p body start at version)))
+    (malformed "Nonzero bytes after ID3v2 padding")))
+
 (defun check-ordinary-id3v2-layout (source end &optional (offset 0))
   (let* ((header (read-octets source offset +id3v2-header-size+))
          (version (aref header 3))
@@ -489,8 +531,7 @@
             while (< at size)
             do (when (zerop (aref body at))
                  (when footer-p (malformed "Padding before an ID3v2.4 footer"))
-                 (unless (loop for i from at below size always (zerop (aref body i)))
-                   (malformed "Nonzero bytes after ID3v2 padding"))
+                 (check-id3v2-padding body extended at version)
                  (return))
                (unless (and (<= (+ at header-length) size) (frame-id-p body at id-length))
                  (malformed "Malformed ID3v2 frame header"))
@@ -688,18 +729,19 @@
              when key collect key)))))
 
 (defun id3v2-raw-property-keys (body version flags)
-  (let ((at (if (and (>= version 3) (logbitp 6 flags))
-                (progn
-                  (unless (>= (length body) 4) (malformed "Short ID3v2 extended header"))
-                  (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0)))
-                0))
-        (header-length (if (= version 2) 6 10))
-        (id-length (if (= version 2) 3 4))
-        (keys nil))
+  (let* ((start (if (and (>= version 3) (logbitp 6 flags))
+                    (progn
+                      (unless (>= (length body) 4) (malformed "Short ID3v2 extended header"))
+                      (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0)))
+                    0))
+         (at start)
+         (header-length (if (= version 2) 6 10))
+         (id-length (if (= version 2) 3 4))
+         (keys nil))
     (when (> at (length body)) (malformed "Truncated ID3v2 extended header"))
     (loop while (< at (length body))
           do (when (zerop (aref body at))
-               (unless (every #'zerop (subseq body at)) (malformed "Nonzero bytes after ID3v2 padding"))
+               (check-id3v2-padding body start at version)
                (return))
              (unless (and (<= (+ at header-length) (length body)) (frame-id-p body at id-length))
                (malformed "Malformed ID3v2 frame header"))
@@ -1380,8 +1422,7 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
       (dolist (entry changes) (setf (gethash (car entry) changed) (cdr entry)))
       (loop while (< at (length body))
             do (when (zerop (aref body at))
-                 (unless (every #'zerop (subseq body at))
-                   (malformed "Nonzero bytes after ID3v2 padding"))
+                 (check-id3v2-padding body extended at version)
                  (return))
                (unless (and (<= (+ at header-length) (length body))
                             (frame-id-p body at id-length))

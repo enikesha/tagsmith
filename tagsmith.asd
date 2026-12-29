@@ -5,7 +5,7 @@
   :description "Pure Common Lisp library for reading and writing audio metadata, artwork, and chapters"
   :author "Innokentii Enikeev <enikesha@gmail.com>"
   :license "MIT"
-  :version "1.4.1"
+  :version "1.5.0"
   :homepage "https://github.com/enikesha/tagsmith"
   :bug-tracker "https://github.com/enikesha/tagsmith/issues"
   :source-control (:git "https://github.com/enikesha/tagsmith.git")
