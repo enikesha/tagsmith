@@ -5,7 +5,7 @@
   :description "Pure Common Lisp library for reading and writing audio metadata, artwork, and chapters"
   :author "Innokentii Enikeev <enikesha@gmail.com>"
   :license "MIT"
-  :version "1.6.0"
+  :version "1.7.0"
   :homepage "https://github.com/enikesha/tagsmith"
   :bug-tracker "https://github.com/enikesha/tagsmith/issues"
   :source-control (:git "https://github.com/enikesha/tagsmith.git")
@@ -69,6 +69,7 @@
                              (:file "monkeys-audio")
                              (:file "musepack")
                              (:file "ape-tagged-write")))
+               (:file "supported-formats")
                (:file "read")
                (:file "write")
                (:file "write-filesystem"))

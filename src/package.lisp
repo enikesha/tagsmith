@@ -1,6 +1,8 @@
 (defpackage #:tagsmith
   (:use #:cl)
   (:export
+   ;; What can be read and written
+   #:*supported-formats*
    ;; Reading
    #:read-audio-file
    #:read-audio-octets

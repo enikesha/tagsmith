@@ -45,6 +45,9 @@ malformed input signals `tagsmith:malformed-file` (with `malformed-file-path` an
 | `:mpc` | `:musepack` | APEv2, ID3v1 |
 | `:dsf`, `:dff` | `:dsd` | ID3v2 |
 
+`*supported-formats*` has this table for programs, without the rarer codecs: a list of plists such as
+`(:container :mp4 :codec :alac :reads t :writes t)`.
+
 ## Audio properties
 
 Accessors use the `audio-file-` prefix: `path`, `container`, `codec`, `lossless-p`, `sample-rate`
