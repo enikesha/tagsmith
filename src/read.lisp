@@ -24,7 +24,7 @@ Answers those tags and their pictures, or NIL when no stream starts there."
            (when (read-adts-from-frame source end file adts-frame)
              (values nil nil ape id3v1 ape-pictures)))
           (mpeg-frame
-           (when (read-mpeg-from-frame start end file mpeg-frame initial)
+           (when (read-mpeg-from-frame source start end file mpeg-frame initial)
              (values nil nil ape id3v1 ape-pictures))))))))
 
 (defparameter +non-mpeg-stream-magics+

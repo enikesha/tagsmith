@@ -1,7 +1,7 @@
 ;;; MPEG-1, 2 and 2.5 audio, layers I-III: frames that each start with a sync word. The first frame tells
 ;;; the stream's format; a Xing/Info (with LAME's extension) or VBRI header in it tells its length.
-;;; Without one, the stream is taken to be CBR and its length estimated from its size, as TagLib and
-;;; ffmpeg do.
+;;; Without one, a few places tell whether the bit rate stays the same. If so, the size tells the length;
+;;; if not, the time of all frames is added up, for which the whole stream is read.
 (in-package #:tagsmith)
 
 (defparameter +mpeg-bit-rates+
@@ -135,8 +135,60 @@ read first, and the rest of the search only when they don't hold it."
   (when (and (octets-equal-p octets offset "VBRI") (<= (+ offset 18) (length octets)))
     (make-vbr-header :bytes (u32be octets (+ offset 10)) :frames (u32be octets (+ offset 14)))))
 
-(defun read-mpeg-from-frame (start end file frame octets)
-  "Populates FILE from the already-located first MPEG FRAME and initial OCTETS read from START."
+;;; A stream without such a header
+
+(defconstant +mpeg-probe-size+ (* 8 1024) "How much is read at a place to see the bit rate there: some frames.")
+(defconstant +mpeg-timing-window+ (* 256 1024) "How much is read at a time to go through all frames.")
+
+(defun bit-rate-stays-p (octets at frame)
+  "Whether all frames that follow each other in OCTETS from the one at AT on have the bit rate of FRAME."
+  (loop for next = (parse-mpeg-frame octets at at)
+        while (and next (same-stream-p frame next))
+        always (= (mpeg-bit-rate next) (mpeg-bit-rate frame))
+        do (incf at (mpeg-length next))))
+
+(defun constant-bit-rate-p (source start end frame octets)
+  "Whether the stream from FRAME to END has one bit rate, by its beginning, OCTETS read from START, and three places further on.
+A file often begins with silence, so its first frame alone says little."
+  (let ((first (mpeg-offset frame)))
+    (and (bit-rate-stays-p octets (- first start) frame)
+         (or (<= end (+ start (length octets)))
+             (loop for part in '(1/4 1/2 3/4)
+                   for at = (+ first (floor (* part (- end first))))
+                   for there = (read-octets source at (min +mpeg-probe-size+ (- end at)) :partial t)
+                   for found = (scan-mpeg-frames there at end)
+                   always (or (null found) (not (same-stream-p frame found))
+                              (bit-rate-stays-p there (- (mpeg-offset found) at) frame)))))))
+
+(defun time-mpeg-frames (source frame end)
+  "How many seconds the whole frames from FRAME to END last, and whether they differ in bit rate. What lies between frames and
+is none is stepped over."
+  (let ((at (mpeg-offset frame)) (last frame) (seconds 0) (varies nil)
+        (start 0) (octets (make-array 0 :element-type '(unsigned-byte 8))))
+    (declare (type index at start) (type octets octets))
+    (flet ((read-from (offset length)
+             (setf start offset
+                   octets (read-octets source offset (min length (- end offset)) :partial t))))
+      (loop while (<= (+ at 4) end)
+            do (when (> (+ at 4) (+ start (length octets)))
+                 (read-from at +mpeg-timing-window+))
+               (let ((here (parse-mpeg-frame octets (- at start) at)))
+                 (cond ((and here (same-stream-p last here))
+                        (when (> (+ at (mpeg-length here)) end) (return))
+                        (incf seconds (/ (mpeg-samples here) (mpeg-sample-rate here)))
+                        (unless (= (mpeg-bit-rate here) (mpeg-bit-rate frame)) (setf varies t))
+                        (incf at (mpeg-length here)))
+                       (t
+                        (read-from at +mpeg-probe-size+)
+                        (let ((next (scan-mpeg-frames octets start end)))
+                          (cond (next (setf at (mpeg-offset next) last next))
+                                ((>= (+ start (length octets)) end) (return))
+                                ;; A frame near the end of these octets had none after it that would confirm it
+                                (t (incf at (floor +mpeg-probe-size+ 2))))))))))
+    (values seconds varies)))
+
+(defun read-mpeg-from-frame (source start end file frame octets)
+  "Populates FILE from the already-located first MPEG FRAME and initial OCTETS read from START in SOURCE."
   (let* ((at (- (mpeg-offset frame) start))
          (vbr (or (read-xing octets (+ at 4 (side-info-length frame)))
                   (read-vbri octets (+ at 36))))
@@ -155,9 +207,16 @@ read first, and the rest of the search only when they don't hold it."
                    (audio-file-bit-rate file) (if (plusp duration)
                                                   (round (* 8 bytes) duration)
                                                   (mpeg-bit-rate frame)))))
-          (t
+          ((constant-bit-rate-p source start end frame octets)
            (setf (audio-file-bit-rate file) (mpeg-bit-rate frame)
-                 (audio-file-duration file) (/ (* 8 (max 0 stream-length)) (mpeg-bit-rate frame)))))
+                 (audio-file-duration file) (/ (* 8 (max 0 stream-length)) (mpeg-bit-rate frame))))
+          (t
+           (multiple-value-bind (duration varies) (time-mpeg-frames source frame end)
+             (setf (audio-file-duration file) duration
+                   (audio-file-vbr-p file) varies
+                   (audio-file-bit-rate file) (if (plusp duration)
+                                                  (round (* 8 stream-length) duration)
+                                                  (mpeg-bit-rate frame))))))
     (when (and vbr (vbr-encoder vbr))
       (setf (audio-file-encoder file) (vbr-encoder vbr)))
     ;; LAME writes 100 - 10V - q as the quality of a -V encoding
@@ -169,7 +228,7 @@ read first, and the rest of the search only when they don't hold it."
   "Reads the MPEG audio stream between START and END into FILE. NIL when no stream begins there."
   (multiple-value-bind (frame octets) (find-first-mpeg-frame source start end)
     (when frame
-      (read-mpeg-from-frame start end file frame octets))))
+      (read-mpeg-from-frame source start end file frame octets))))
 
 (defstruct mpeg-id3-update
   start end tags changes pictures pictures-supplied-p upgrade-p original prepared data new-start)

@@ -55,9 +55,10 @@ Accessors use the `audio-file-` prefix: `path`, `container`, `codec`, `lossless-
 `vbr-quality`, and `encoder`. Unavailable values are `nil`. For MP3 files,
 `audio-file-vbr-quality` reports LAME's `-V` setting when available.
 
-For MPEG audio, duration comes from a Xing, Info, or VBRI frame count when available. Otherwise it
-is estimated from the stream size and bit rate. For AAC in MP4, the reader uses the average bit
-rate from `esds` when available.
+For MPEG audio, duration comes from a Xing, Info, or VBRI frame count when available. Otherwise the
+bit rate is looked at in the beginning and in three places after it. If it is the same everywhere,
+duration is estimated from the stream size. If not, the whole stream is read and the time of its
+frames is added up. For AAC in MP4, the reader uses the average bit rate from `esds` when available.
 
 ## Tags
 
