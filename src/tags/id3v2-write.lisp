@@ -122,13 +122,21 @@
                      (list (vector encoding) mime-part (vector type) desc-bytes terminator data))))
       (id3v2-frame-bytes version (if (= version 2) "PIC" "APIC") content))))
 
+(defun writable-id3v2-body (raw version flags)
+  "The body of a tag from RAW, the octets after its header, as ID3V2-BODY has it, and without the frames that can't be carried
+over if *DROP-UNUSABLE-ID3V2-FRAMES* says so. With them the tag is refused."
+  (let ((body (id3v2-body raw version flags)))
+    (if *drop-unusable-id3v2-frames*
+        (without-unusable-id3v2-frames body version flags)
+        body)))
+
 (defun id3v2-tag-pictures (source offset)
   "Return (values pictures raw-picture-count) for the ID3v2 tag at OFFSET in SOURCE."
   (let* ((header (read-octets source offset 10))
          (version (aref header 3))
          (flags (aref header 5))
          (raw (read-octets source (+ offset 10) (synchsafe-u32 header 6)))
-         (body (id3v2-body raw version flags))
+         (body (writable-id3v2-body raw version flags))
          (frames (id3v2-frames body version flags nil))
          (pictures nil)
          (raw-count 0))
@@ -462,9 +470,6 @@
 
 ;;; What an older, longer tag has left behind the frames of the one written over it
 
-(defparameter +longest-cut-id3v2-frame+ 64
-  "How many octets there may be before the first whole frame of an overwritten tag: the end of the frame that was cut.")
-
 (defun whole-id3v2-frames-end (body start version)
   "Where the frames that begin at START of BODY end, if there are some, all whole and without flags, and only zeros after them."
   (let ((at start) (size (length body)))
@@ -522,7 +527,7 @@ tag's own too. Anything else may be worth keeping: frames after a gap, a picture
                      (equalp (subseq footer 3) (subseq header 3)))
           (malformed "ID3v2.4 footer does not match the header"))))
     (let* ((raw (read-octets source (+ offset +id3v2-header-size+) size))
-           (body (id3v2-body raw version flags))
+           (body (writable-id3v2-body raw version flags))
            (size (length body))
            (extended (id3v2-extended-header-size body version flags))
            (header-length (if (= version 2) 6 10))
@@ -678,7 +683,7 @@ tag's own too. Anything else may be worth keeping: frames after a gap, a picture
          (version (aref header 3))
          (flags (aref header 5))
          (raw (subseq tag 10 (+ 10 (synchsafe-u32 header 6))))
-         (body (id3v2-body raw version flags))
+         (body (writable-id3v2-body raw version flags))
          (extended (id3v2-extended-header-size body version flags))
          (before (subseq body extended))
          (after (apply #'relocate-id3v2-frame-offsets before version old-start old-end delta options)))
@@ -856,7 +861,8 @@ and COMPRESSED flag (reusing RAW-COMPRESSED zlib bytes when PAYLOAD was not modi
 
 (defun id3v2-upgrade-target-id (raw-id source-version)
   "Map a raw v2.2 (3-char) or v2.3 (4-char) frame ID to its v2.4 ID, or :DROP for obsolete
-non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true; refuses incompatible frames."
+non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true, and for unknown v2.2 ones when
+*DROP-UNUSABLE-ID3V2-FRAMES* is; refuses incompatible frames."
   (ecase source-version
     (2
      (cond
@@ -868,6 +874,7 @@ non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true; refuses incompa
             (unsupported-update (format nil "ID3v2.2 frame ~A cannot be upgraded losslessly to ID3v2.4" raw-id))))
        (t
         (or (gethash raw-id +id3v22-frame-ids+)
+            (and *drop-unusable-id3v2-frames* :drop)
             (unsupported-update (format nil "Unknown ID3v2.2 frame ~A cannot be upgraded to ID3v2.4" raw-id))))))
     (3
      (cond
@@ -1287,7 +1294,7 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
          (version (aref header 3))
          (flags (aref header 5))
          (raw (read-octets source (+ offset 10) (synchsafe-u32 header 6)))
-         (body (id3v2-body raw version flags))
+         (body (writable-id3v2-body raw version flags))
          (frames (id3v2-frames body version flags nil))
          (keys (append (id3v2-raw-property-keys body version flags)
                        (mapcan #'id3v2-property-keys frames)))
@@ -1400,7 +1407,7 @@ Returns two values: a list parallel to REGIONS where each element is NIL (unchan
         (read-octets source offset (+ 10 (length raw) (if (logbitp 4 flags) 10 0)))))
     (let* ((upgrading-p (and upgrade-id3v2 (< version 4)))
            (target-version (if upgrading-p 4 version))
-           (body (id3v2-body raw version flags))
+           (body (writable-id3v2-body raw version flags))
            (extended (if (and (>= version 3) (logbitp 6 flags))
                          (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0))
                          0))

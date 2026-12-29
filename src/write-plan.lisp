@@ -25,6 +25,7 @@
 (defvar *drop-obsolete-id3v2-frames* nil)
 (defvar *best-effort-dates* nil)
 (defvar *drop-overwritten-id3v2-frames* nil)
+(defvar *drop-unusable-id3v2-frames* nil)
 
 (defun id3v2-version-unsupported (reason &optional key)
   (when *id3v2-version-upgrade-retry*
@@ -46,6 +47,10 @@
 (defun check-drop-overwritten-id3v2-frames-option (drop-overwritten)
   (unless (member drop-overwritten '(nil t))
     (unsupported-update "Invalid :drop-overwritten-id3v2-frames option; expected NIL or T")))
+
+(defun check-drop-unusable-id3v2-frames-option (drop-unusable)
+  (unless (member drop-unusable '(nil t))
+    (unsupported-update "Invalid :drop-unusable-id3v2-frames option; expected NIL or T")))
 
 (defun update-conflict (reason &optional key)
   (error 'tag-update-conflict :path *tag-update-path* :reason reason :key key))

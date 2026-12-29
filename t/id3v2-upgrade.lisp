@@ -695,6 +695,88 @@
             (signals tagsmith:unsupported-tag-update
               (tagsmith:update-tags path nil :drop-overwritten-id3v2-frames :maybe))))))))
 
+;; The headers and short texts are those of files in the wild; the pictures and private data are not
+(test unusable-id3v2-frames-are-dropped-when-asked-to
+  (let ((zeros (make-array 500 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (labels ((text (version id value) (frame version id (text-frame 0 value)))
+             (utf-16 (value) (octets 1 #xff #xfe (coerce (loop for c across value collect (char-code c) collect 0) 'vector)))
+             (v24 (id value) (octets id (synchsafe (+ 4 (length value))) 0 3 (synchsafe (length value)) value)) ; as in 2.4 with a length
+             (written (bytes patch dropped expected &key (upgrade '(nil :if-needed t)))
+               (dolist (upgrade upgrade)
+                 (with-temporary-file (path bytes :type "mp3")
+                   (loop with file = (read-audio-file path)
+                         for (key . value) in expected
+                         unless (assoc key patch :test #'equal)
+                           do (is (equal value (tagsmith:tag file key)) "~A before: ~S" key (tagsmith:tag file key)))
+                   (signals tagsmith:tagsmith-error
+                     (tagsmith:update-tags path patch :upgrade-id3v2 upgrade))
+                   (is (equalp bytes (file-octets path)))
+                   (let ((file (tagsmith:update-tags path patch :upgrade-id3v2 upgrade :drop-unusable-id3v2-frames t)))
+                     (loop for (key . value) in expected
+                           do (is (equal value (tagsmith:tag file key)) "~A: ~S" key (tagsmith:tag file key))))
+                   (is (not (search (octets dropped) (file-octets path))))
+                   (is (equalp (audio) (upgrade-test-audio-tail path)))
+                   ;; And needs no option any more
+                   (finishes (tagsmith:update-tags path '(("GENRE" "Jazz"))))))))
+      ;; An id that is none, with whole frames after it: `date' as the second of an ID3v2.3 tag, `CM1 ' as the first of a 2.4 one
+      (let ((date (octets (id3v2-tag 3 (list (frame 3 "COMM" (octets 0 "eng" 0 "reference libFLAC"))
+                                             (octets "date" 0 0 0 #x0b 0 0 1 #xff #xfe "1" 0 "9" 0 "9" 0 "7" 0)
+                                             (text 3 "TPE1" "Plug") (text 3 "TYER" "1997") (text 3 "TRCK" "1/11")))
+                          (audio)))
+            (comment (octets (id3v2-tag 4 (list (octets "CM1 " 0 0 0 #x0f 0 0 0 ", AG# 39645BDF")
+                                                (frame 4 "TIT2" (text-frame 3 "8 Million Stories"))
+                                                (frame 4 "TPE1" (text-frame 3 "A Tribe Called Quest"))))
+                             (audio))))
+        (written date '(("GENRE" "Dub")) "date" '(("ARTIST" . "Plug") ("DATE" . "1997") ("GENRE" . "Dub") ("COMMENT" . "reference libFLAC")))
+        (written comment '(("GENRE" "Dub")) "CM1" '(("TITLE" . "8 Million Stories") ("ARTIST" . "A Tribe Called Quest") ("GENRE" . "Dub")))
+        ;; What stands behind such a frame is read before anything is written, too, a picture where it lies
+        (with-temporary-file (path (octets (id3v2-tag 3 (list (octets "date" (u32 1) 0 0 "x") (text 3 "TPE1" "Plug")
+                                                              (frame 3 "APIC" (octets 0 "image/jpeg" 0 3 0 +upgrade-test-jpeg+))))
+                                           (audio))
+                                   :type "mp3")
+          (let ((file (read-audio-file path)))
+            (is (equal "Plug" (tagsmith:tag file "ARTIST")))
+            (is (equalp +upgrade-test-jpeg+ (tagsmith:read-picture-data file (first (tagsmith:audio-file-pictures file))))))))
+      ;; An older ID3v2.4 tag right behind the last frame of the one written over it, its picture cut off
+      (flet ((over (&rest rest)
+               (octets (id3v2-tag 3 (append (list (text 3 "TALB" "Iron Path") (text 3 "TPE1" "Last Exit") (text 3 "TCON" "Jazz")
+                                                  (text 3 "TIT2" "Prayer") (text 3 "TRCK" "01")
+                                                  (frame 3 "APIC" (octets 0 "image/jpeg" 0 3 0 +upgrade-test-jpeg+)))
+                                            rest))
+                       (audio)))
+             (end () (octets "PE1 " 0 0 13 0 0 0 0 0 #x15 (utf-16 "Last Exit")))
+             (genre () (v24 "TCON" (utf-16 "Jazzcore")))
+             (picture () (octets "APIC" 0 2 #x54 #x1e 0 3 0 2 #x53 #x2c 0 "image/jpeg" 0 3 0 #xff #xd8 #xff #xe0 0 16 "JFIF" 0 1 1 7 7 7)))
+        (written (over (end) (genre) (v24 "TIT2" (utf-16 "Prayer")) (text 4 "TRCK" "1/10") (picture) zeros)
+                 '(("GENRE" "Free Jazz")) "1/10" '(("GENRE" . "Free Jazz") ("TITLE" . "Prayer") ("TRACKNUMBER" . "01")))
+        (written (over (end) (genre) zeros) '(("COMPOSER" "Laswell")) (utf-16 "Jazzcore") '(("GENRE" . "Jazz")))
+        ;; What may be worth something, or can't be told, is refused as before
+        (loop for (what . rest) in
+              (list (list "a kind of frame that the tag hasn't" (end) (genre) (text 4 "TCOM" "Laswell") zeros)
+                    (list "a picture alone" (end) (picture) zeros)
+                    (list "sound" (audio))
+                    (list "sound behind older frames" (end) (genre) (picture) (audio))
+                    (list "octets of no kind" (octets #xdb #x5e #xfa #x52 #xdb #x64 #xf6 #x0f #x21 #xb7) zeros)
+                    (list "something after the frames" (end) (genre) zeros (octets 1))
+                    (list "a frame longer than the tag" (octets "date" (u32 9999) 0 0 "x") zeros)
+                    (list "a frame with no whole one after it" (octets "date" (u32 1) 0 0 "x" "rest") zeros)
+                    (list "a text that is there twice" (octets "date" (u32 1) 0 0 "x") (text 3 "TIT2" "Older") zeros))
+              for bytes = (apply #'over rest)
+              do (with-temporary-file (path bytes :type "mp3")
+                   (handler-case (progn (tagsmith:update-tags path '(("GENRE" "Rock")) :drop-unusable-id3v2-frames t)
+                                        (fail "~A was dropped" what))
+                     (tagsmith:malformed-file () (is (equalp bytes (file-octets path)) what))))))
+      ;; An ID3v2.2 frame that nobody knows: only an upgrade has to drop it
+      (let ((bytes (octets (id3v2-tag 2 (list (text 2 "TT2" "02. Lullaby") (text 2 "TYE" "1956")
+                                              (octets "CM1" 0 0 #x15 0 "encoded by La Parpue") (text 2 "TP1" "Moondog")))
+                           (audio))))
+        (written bytes '(("GENRE" "Jazz" "Classical")) "CM1" '(("TITLE" . "02. Lullaby") ("DATE" . "1956") ("ARTIST" . "Moondog"))
+                 :upgrade '(:if-needed t))
+        (with-temporary-file (path bytes :type "mp3")
+          (tagsmith:update-tags path '(("GENRE" "Jazz")) :drop-unusable-id3v2-frames t)
+          (is (search (octets "encoded by La Parpue") (file-octets path)))
+          (signals tagsmith:unsupported-tag-update (tagsmith:update-tags path nil :drop-unusable-id3v2-frames :maybe)))))))
+
 (test id3v2-upgrade-drop-obsolete-frames-opt-in
   (let ((mp3 (file-octets (fixture "mp3-mono-bare.mp3"))))
     ;; ID3v2.2 with obsolete RVA / EQU / TSI / TRD / LNK: refused by default, dropped when opted in
@@ -789,6 +871,22 @@ without an upgrade, and its audio."
       (check-id3v2-repaired (tagged 3 (title) gap (artist) (cover)) '(("TITLE" . "One") ("ARTIST" . "Two")) :pictures 1)
       (check-id3v2-repaired (octets (id3v2-tag 3 (list (title) gap (cover) (artist)) :unsynchronise t) (audio))
                             '(("TITLE" . "One") ("ARTIST" . "Two")) :pictures 1))
+    ;; A length that is a plain number, with unsynchronisation (as with Buena Vista Social Club's cover) and without
+    (let* ((content (octets 0 "image/jpeg" 0 3 0 +upgrade-test-jpeg+))
+           (content (octets content (make-array (- 200 (length content)) :element-type '(unsigned-byte 8) :initial-element 1))))
+      (flet ((picture (flags length data) (octets "APIC" (synchsafe (+ 4 (length data))) 0 flags length data)))
+        (loop for (flags data) in (list (list 3 (unsynchronised content)) (list 1 content))
+              for title = (frame 4 "TIT2" (text-frame 3 "One"))
+              do (with-temporary-file (path (tagged 4 title (picture flags (u32 200) data)) :type "mp3")
+                   (flet ((check (file)
+                            (let ((pictures (tagsmith:audio-file-pictures file)))
+                              (is (= 1 (length pictures)))
+                              (is (equalp (subseq content 14) (tagsmith:read-picture-data file (first pictures)))))))
+                     (check (read-audio-file path))
+                     (check (tagsmith:update-tags path '(("GENRE" "Dub"))))
+                     (is (search (octets (synchsafe 200) (subseq data 0 12)) (file-octets path)) "and is put right")))
+                 ;; Another number isn't its length
+                 (check-id3v2-refused (tagged 4 title (picture flags (u32 201) data))))))
     ;; MP3ext's name in the padding, the last one cut off
     (check-id3v2-repaired (padded "MP3ext V3.4.23(unicode) MP3ext V3.4.23(unicode) MP3ext V3.") '(("TITLE" . "One")))
     (check-id3v2-repaired (padded "MP3ext V3.4.23(unicode) ") '(("TITLE" . "One")))

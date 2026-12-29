@@ -184,6 +184,16 @@ clearing the rest. What is left stands in the tag's empty space, where no reader
 option. With it the rest is dropped if it is the end of one frame and then only whole ones, each a `PRIV` frame or a text that the
 tag itself has too. Anything else is still refused, such as other texts, a picture, or sound that a wrong tag size covers.
 
+`:drop-unusable-id3v2-frames t` drops frames that can't be carried over, where the update is refused without it:
+
+- an unknown ID3v2.2 frame, like `CM1`, in an upgrade
+- in ID3v2.3 and 2.4, a frame whose id is none, like `date` or `CM1` with a space, if its size leads to the next frame or to the
+  tag's end. Many readers stop at such a frame. Tagsmith's steps over it, with or without the option
+- the rest of an older tag right behind the last frame: the end of one frame, then whole ones and perhaps one cut off, all of
+  kinds that the tag itself has, or `PRIV`, and empty space after them. Their contents may differ from the tag's own
+
+Encrypted frames and octets that are no frames are still refused.
+
 Custom `TXXX`/`TXX` keys must round-trip as ID3v2
 descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another
 key). Unsupported or encrypted layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported:
@@ -197,6 +207,7 @@ are read as they were meant, and are put right when the tag is written, as nothi
 - NULs between two ID3v2 frames, and a frame without content whose id is none, when every frame after
   them is whole and no text frame there is in the tag before them too
 - an APE footer that counts more items than there are, when the last one ends where the footer begins
+- an ID3v2.4 frame's data length indicator that is a plain number, when that is the length
 - a cover as the last APE item whose size is one octet too many
 - an APE header that gives its own size as the tag's
 

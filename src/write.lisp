@@ -26,7 +26,7 @@
 
 (defun update-tags (path patch &key (pictures nil pictures-supplied-p) (upgrade-id3v2 nil)
                                  (drop-obsolete-id3v2-frames nil) (best-effort-dates nil)
-                                 (drop-overwritten-id3v2-frames nil)
+                                 (drop-overwritten-id3v2-frames nil) (drop-unusable-id3v2-frames nil)
                                  output (output-if-exists :error) on-write)
   "Edit each named property across all stored tag representations, including hidden copies.
 Entries without values delete every occurrence. Preserve all unrelated properties and records.
@@ -42,6 +42,8 @@ When BEST-EFFORT-DATES is T (default NIL), an upgrade makes the best of dates th
 are wrong, and drops what is left of them, instead of refusing the update: see BEST-EFFORT-DATE.
 When DROP-OVERWRITTEN-ID3V2-FRAMES is T (default NIL), what an older, longer ID3v2.3 or 2.4 tag has left in the empty space
 of the present one is dropped instead of refusing the update, if it says nothing else: see OVERWRITTEN-ID3V2-FRAMES-P.
+When DROP-UNUSABLE-ID3V2-FRAMES is T (default NIL), ID3v2 frames that can't be carried over are dropped instead of refusing the
+update: see WITHOUT-UNUSABLE-ID3V2-FRAMES. In an upgrade that goes for unknown ID3v2.2 frames too.
 When OUTPUT is supplied, stages and publishes the updated file to OUTPUT instead of overwriting PATH
 (leaving PATH untouched); OUTPUT-IF-EXISTS (:ERROR default or :SUPERSEDE) controls collisions at OUTPUT.
 When ON-WRITE is supplied, invokes (FUNCALL ON-WRITE OCTETS START END) for each chunk written to the
@@ -51,7 +53,8 @@ control the file and directory."
   (let ((*tag-update-path* (or output path))
         (*drop-obsolete-id3v2-frames* drop-obsolete-id3v2-frames)
         (*best-effort-dates* best-effort-dates)
-        (*drop-overwritten-id3v2-frames* drop-overwritten-id3v2-frames))
+        (*drop-overwritten-id3v2-frames* drop-overwritten-id3v2-frames)
+        (*drop-unusable-id3v2-frames* drop-unusable-id3v2-frames))
     (handler-bind ((malformed-file (lambda (condition)
                                      (unless (malformed-file-path condition)
                                        (setf (malformed-file-path condition) path)))))
@@ -60,6 +63,7 @@ control the file and directory."
       (check-drop-obsolete-id3v2-frames-option drop-obsolete-id3v2-frames)
       (check-best-effort-dates-option best-effort-dates)
       (check-drop-overwritten-id3v2-frames-option drop-overwritten-id3v2-frames)
+      (check-drop-unusable-id3v2-frames-option drop-unusable-id3v2-frames)
       (unless (member output-if-exists '(:error :supersede))
         (unsupported-update "Invalid :output-if-exists option; expected :ERROR or :SUPERSEDE"))
       (let ((normalized-pictures (when pictures-supplied-p (normalize-write-pictures pictures))))
@@ -94,6 +98,7 @@ control the file and directory."
 
 (defun update-pictures (path pictures &key (upgrade-id3v2 nil) (drop-obsolete-id3v2-frames nil)
                                       (best-effort-dates nil) (drop-overwritten-id3v2-frames nil)
+                                      (drop-unusable-id3v2-frames nil)
                                       output (output-if-exists :error) on-write)
   "Replace embedded artwork across all stored tag representations with PICTURES (a list of
 PICTURE structs, or NIL to remove all artwork). Preserve all text tags, unknown metadata, and
@@ -103,4 +108,5 @@ READ-AUDIO-FILE snapshot and whether a replacement was published."
                         :drop-obsolete-id3v2-frames drop-obsolete-id3v2-frames
                         :best-effort-dates best-effort-dates
                         :drop-overwritten-id3v2-frames drop-overwritten-id3v2-frames
+                        :drop-unusable-id3v2-frames drop-unusable-id3v2-frames
                         :output output :output-if-exists output-if-exists :on-write on-write))

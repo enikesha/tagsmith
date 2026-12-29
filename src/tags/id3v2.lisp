@@ -178,6 +178,21 @@ unsynchronised. FILE-OFFSET is where START is in the file, when the content is t
   (when (and (frame-id-p body offset 3) (zerop (aref body (+ offset 3))))
     (gethash (latin-1-text body offset (+ offset 3)) +id3v22-frame-ids+)))
 
+(defun plain-length-indicator (body offset end)
+  "Where the ID3v2.4 frame at OFFSET, which ends at END, has its data length indicator, and what that should be, if a program has
+written it as a plain number: that is sure when it isn't a synchsafe one and says how much there is."
+  (let* ((flags (aref body (+ offset 9)))
+         (at (+ offset 10 (if (logbitp 6 flags) 1 0)))
+         (data (+ at 4)))
+    (when (and (logbitp 0 flags) (not (logtest flags #x0c)) ; nor compressed or encrypted
+               (<= data end)
+               (logtest (u32be body at) #x80808080)
+               (not (find #xff body :start at :end data)) ; after which unsynchronisation may have put something
+               (= (u32be body at)
+                  (if (logbitp 1 flags) (length (unsynchronise body data end)) (- end data))))
+      (let ((size (u32be body at)))
+        (values at (store-synchsafe (make-array 4 :element-type '(unsigned-byte 8)) 0 size))))))
+
 (defun first-nonzero (octets start &optional (end (length octets)))
   "Where OCTETS first have something other than a NUL from START on and before END, or NIL."
   (declare (type octets octets) (type index start end) (optimize speed (safety 1)))
@@ -201,7 +216,8 @@ its name and version with a space after them, again and again up to the tag's en
 (defun repaired-id3v2-body (body version start)
   "BODY, the octets of a tag after its header, whose frames begin at START, with what other programs
 are known to do wrong put right where nothing is lost by it: ID3v2.2 ids in an ID3v2.3 tag, MP3ext's
-name in the padding, NULs between two frames, and an empty frame whose id is none. It keeps its length.
+name in the padding, NULs between two frames, an empty frame whose id is none, and a plain number as an
+ID3v2.4 frame's data length indicator. It keeps its length.
 The second value is true if frames have moved in it.
 BODY itself is answered when nothing is wrong, when anything else is, and when a text frame after such
 a gap is there before it too: those may be left over from an older tag."
@@ -211,7 +227,8 @@ a gap is there before it too: those may be left over from an older tag."
          (header-length (if (= version 2) 6 10))
          (at start) (kept-from start)
          (kept '())                     ; the (start . end) of what stays, the last first
-         (new-ids '()) (ids '()) (gap-p nil))
+         (corrections '())              ; (offset . octets)
+         (ids '()) (gap-p nil))
     (labels ((give-up () (return-from repaired-id3v2-body body))
              (new-id (offset) (and (= version 3) (id3v22-id-in-v23 body offset)))
              (frame-at-p (offset)
@@ -229,7 +246,10 @@ a gap is there before it too: those may be left over from an older tag."
                                   (and gap-p (char= (char id 0) #\T) (not (member id '("TXXX" "TXX") :test #'string=))
                                        (member id ids :test #'string=)))
                           (give-up))
-                        (when new-id (push (cons at new-id) new-ids))
+                        (when new-id (push (cons at (map 'octets #'char-code new-id)) corrections))
+                        (when (= version 4)
+                          (multiple-value-bind (offset octets) (plain-length-indicator body at next)
+                            (when offset (push (cons offset octets) corrections))))
                         (push id ids)
                         (setf at next)))
                      ((zerop (aref body at))
@@ -240,31 +260,92 @@ a gap is there before it too: those may be left over from an older tag."
                       (skip-to (+ at header-length)))
                      (t (give-up))))
       (push (cons kept-from at) kept)
-      (if (not (or gap-p new-ids (first-nonzero body at)))
+      (if (not (or gap-p corrections (first-nonzero body at)))
           body
           (let ((source (copy-seq body))
                 (new (make-array end :element-type '(unsigned-byte 8) :initial-element 0))
                 (to start))
-            (loop for (offset . id) in new-ids
-                  do (replace source (map 'octets #'char-code id) :start1 offset))
+            (loop for (offset . octets) in corrections
+                  do (replace source octets :start1 offset))
             (replace new source :end2 start)
             (loop for (from . until) in (reverse kept)
                   do (replace new source :start1 to :start2 from :end2 until)
                      (incf to (- until from)))
             (values new gap-p))))))
 
+(defun id3v2-frames-start (body version flags)
+  "Where in BODY the frames begin: after the extended header, whose size 2.3 gives after the size field, and 2.4 including it."
+  (if (and (> version 2) (logtest flags #x40) (>= (length body) 4))
+      (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0))
+      0))
+
 (defun id3v2-body (raw version flags)
   "The body of a tag from RAW, the octets after its header: unsynchronisation undone, and repaired as
 far as REPAIRED-ID3V2-BODY does. The second value is true if it still lies as in RAW."
   (let* ((unsynchronised (and (< version 4) (logtest flags #x80)))
          (body (if unsynchronised (unsynchronise raw 0 (length raw)) raw))
-         ;; Extended header: 2.3 gives its size after the size field, 2.4 including it
-         (start (if (and (> version 2) (logtest flags #x40) (>= (length body) 4))
-                    (if (= version 3) (+ 4 (u32be body 0)) (synchsafe-u32 body 0))
-                    0)))
+         (start (id3v2-frames-start body version flags)))
     (multiple-value-bind (body moved)
         (if (<= start (length body)) (repaired-id3v2-body body version start) body)
       (values body (not (or unsynchronised moved))))))
+
+;;; Frames that nothing can carry over: a reader steps over them, and a writer drops them when asked to
+
+(defparameter +longest-cut-id3v2-frame+ 64
+  "How many octets there may be before the first whole frame of an overwritten tag: the end of the frame that was cut.")
+
+(defparameter +shortest-id3v2-padding+ 256
+  "How many NULs a tag has to end with for what is before them to be taken for the rest of an older tag, and not for sound.")
+
+(defun older-id3v2-frames-p (body at ids)
+  "Whether what is in BODY from AT on, right behind a tag's last frame, is the rest of an older tag, of ID3v2.3 or 2.4: the end of
+one frame, then whole ones, and perhaps a last one cut off, all of kinds the tag itself has, as IDS say, or private. The tag
+must end in empty space: sound that a wrong tag size covers would go on to its end."
+  (let ((size (length body)))
+    (flet ((older-from-p (offset)
+             (loop with wholes = 0
+                   do (cond ((or (= offset size) (zerop (aref body offset)))
+                             (return (and (plusp wholes) (not (first-nonzero body offset)))))
+                            ((not (and (<= (+ offset 10) size) (frame-id-p body offset 4)
+                                       (member (latin-1-text body offset (+ offset 4)) (cons "PRIV" ids) :test #'string=)))
+                             (return nil)))
+                      (incf offset (+ 10 (id3v24-frame-size body offset size)))
+                      (if (> offset size) (return (plusp wholes)) (incf wholes)))))
+      (and (>= (- size at) +shortest-id3v2-padding+)
+           (not (first-nonzero body (- size +shortest-id3v2-padding+)))
+           (loop for first from (1+ at) to (min (+ at +longest-cut-id3v2-frame+) (1- size))
+                   thereis (older-from-p first))))))
+
+(defun without-unusable-id3v2-frames (body version flags)
+  "BODY, the octets of a tag after its header, without the frames of ID3v2.3 or 2.4 whose id is none, like `date', when whole
+ones or the tag's end follow, and without what OLDER-ID3V2-FRAMES-P finds. BODY itself is answered when there are none, when
+anything else is wrong, and when a text after such a frame is there before it too, as either may be the older one."
+  (let* ((size (length body)) (at (id3v2-frames-start body version flags)) (kept-from 0) (kept '()) (ids '()))
+    (flet ((give-up () (return-from without-unusable-id3v2-frames body))
+           (frame-end (offset)
+             (and (<= (+ offset 10) size)
+                  (let ((end (+ offset 10 (id3v2-frame-size body offset version size)))) (and (<= end size) end)))))
+      (when (or (= version 2) (> at size)) (give-up))
+      (loop until (or (= at size) (zerop (aref body at)))
+            do (let ((end (frame-end at)))
+                 (cond ((frame-id-p body at 4)
+                        (let ((id (latin-1-text body at (+ at 4))))
+                          (when (or (null end)
+                                    (and kept (char= (char id 0) #\T) (string/= id "TXXX") (member id ids :test #'string=)))
+                            (give-up))
+                          (push id ids)
+                          (setf at end)))
+                       ((and end (loop for i from at below (+ at 4) always (<= 32 (aref body i) 126))
+                             (or (= end size) (zerop (aref body end)) (frame-id-p body end 4)))
+                        (push (subseq body kept-from at) kept)
+                        (setf at end kept-from end))
+                       ((older-id3v2-frames-p body at ids)
+                        (push (subseq body kept-from at) kept)
+                        (setf at size kept-from size))
+                       (t (give-up))))))
+    (if kept
+        (concatenate-octets (reverse (cons (subseq body kept-from) kept)))
+        body)))
 
 (defun id3v2-frames (body version flags body-offset)
   "The frames of a tag whose BODY (the octets after its header, unsynchronised already when the whole
@@ -518,11 +599,12 @@ major version, as five values. NIL when there is no tag there; ID3v2 versions af
             (values '() '() end '() version)
             (multiple-value-bind (body as-in-file-p)
                 (id3v2-body (read-octets source (+ offset +id3v2-header-size+) size :partial t) version flags)
-              (multiple-value-bind (tags pictures chapters)
-                  (read-id3v2-tags (id3v2-frames body version flags
-                                                 (when as-in-file-p (+ offset +id3v2-header-size+)))
-                                   version)
-                (values tags pictures end chapters version))))))))
+              (let ((usable (without-unusable-id3v2-frames body version flags)))
+                (multiple-value-bind (tags pictures chapters)
+                    (read-id3v2-tags (id3v2-frames usable version flags
+                                                   (when (and as-in-file-p (eq usable body)) (+ offset +id3v2-header-size+)))
+                                     version)
+                  (values tags pictures end chapters version)))))))))
 
 (defun read-id3v2-chain (source offset &optional (limit (source-size source)))
   (let ((tags nil) (pictures nil) (chapters nil) (end nil) (versions nil))
