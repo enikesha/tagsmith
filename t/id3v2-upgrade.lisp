@@ -602,6 +602,8 @@
         ((("TYER" "xxxx") ("TDRC" "1979")) ("1979") ())
         ((("TYER" "1979") ("TYER" "")) ("1979") ())
         ((("TYER" "xxxx")) () ())
+        ((("TYER" "0000") ("TDRC" "1979")) ("1979") ())
+        ((("TYER" "0000") ("TYER" "xxxx")) ("0000") ())
         ((("TYER" "")) () ())
         ;; Days and times
         ((("TYER" "1988") ("TDAT" "0")) ("1988") ())
@@ -631,15 +633,18 @@
           (let ((file (tagsmith:update-tags path (list (list "DATE" date) '("MOOD" "Calm"))
                                             :upgrade-id3v2 :if-needed :best-effort-dates t)))
             (is (equal (list date) (coerce (tagsmith:tag-values file "DATE") 'list)))))))
-    ;; Right dates come out as without it
-    (let* ((bytes (octets (id3v2-tag 3 (list (frame 3 "TYER" (text-frame 0 "1999")) (frame 3 "TDAT" (text-frame 0 "0111"))
-                                             (frame 3 "TIME" (text-frame 0 "1230")) (frame 3 "TORY" (text-frame 0 "1990"))))
-                          mp3))
-           (results (loop for best-effort in '(nil t)
-                          collect (with-temporary-file (path bytes :type "mp3")
-                                    (let ((file (tagsmith:update-tags path nil :upgrade-id3v2 t :best-effort-dates best-effort)))
-                                      (list (tagsmith:tag file "DATE") (tagsmith:tag file "ORIGINALDATE")))))))
-      (is (equal '(("1999-11-01T12:30" "1990") ("1999-11-01T12:30" "1990")) results)))
+    ;; What isn't refused comes out as without it
+    (loop for (dates date original) in
+          '(((("TYER" "1999") ("TDAT" "0111") ("TIME" "1230") ("TORY" "1990")) "1999-11-01T12:30" "1990")
+            ((("TYER" "0000")) "0000" nil)
+            ((("TORY" "0000")) nil "0000")
+            ((("TDRC" "0001-01-01")) "0001-01-01" nil))
+          for bytes = (octets (id3v2-tag 3 (loop for (id text) in dates collect (frame 3 id (text-frame 0 text)))) mp3)
+          do (dolist (best-effort '(nil t))
+               (with-temporary-file (path bytes :type "mp3")
+                 (let ((file (tagsmith:update-tags path nil :upgrade-id3v2 t :best-effort-dates best-effort)))
+                   (is (equal (list date original) (list (tagsmith:tag file "DATE") (tagsmith:tag file "ORIGINALDATE")))
+                       "~S" dates)))))
     (with-temporary-file (path mp3 :type "mp3")
       (signals tagsmith:unsupported-tag-update (tagsmith:update-tags path nil :best-effort-dates :maybe)))))
 

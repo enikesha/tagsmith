@@ -176,7 +176,8 @@ file than keep every word of its old dates. Without it any of these refuses the 
   If the other one says the same date more exactly, that one is kept.
 - several frames of one kind: the last with a date in it counts, as in reading
 - a year with text around it (`1993 [1994]`): the first date in the text is kept
-- a day or time that isn't one, or without a year: it is dropped, and a text without any year is too
+- a day or time that isn't one, or without a year: it is dropped, and a text without any year is too, but for `0000` and the
+  like, which stay as they do without the option when there is no other date
 
 Custom `TXXX`/`TXX` keys must round-trip as ID3v2
 descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another

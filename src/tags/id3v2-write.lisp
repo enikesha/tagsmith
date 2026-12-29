@@ -1000,7 +1000,8 @@ non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true; refuses incompa
   "One date out of an older tag's frames, or NIL if none of them says one. TEXTS-OF answers the texts of the frames of an id,
 the last first, as the last counts in READ-ID3V2-TAGS. OLD-ID is what tags of these versions have nearly always; it wins over
 NEW-ID, ID3v2.4's own frame that programs have put beside it, unless that one only says the same date more exactly. DAY-ID
-(DDMM) and TIME-ID (HHMM) go with a year of OLD-ID, as far as they are right."
+(DDMM) and TIME-ID (HHMM) go with a year of OLD-ID, as far as they are right. A date that ID3v2.4 can hold but that is
+none, as 0000, stays when there is no other: an upgrade that isn't asked for best effort keeps it too."
   (flet ((date (id) (some #'date-in-text (funcall texts-of id)))
          (with-digits (date id format)
            ;; DATE with the two pairs of digits that a frame ID has, or DATE alone
@@ -1014,7 +1015,8 @@ NEW-ID, ID3v2.4's own frame that programs have put beside it, unless that one on
       (when (and old time-id (= (length old) 10)) (setf old (with-digits old time-id "~AT~A:~A")))
       (if (and old new (> (length new) (length old)) (string= old new :end2 (length old)))
           new
-          (or old new)))))
+          (or old new
+              (find-if (lambda (text) (id3v2-date-text-p text 4)) (append (funcall texts-of old-id) (funcall texts-of new-id))))))))
 
 (defun make-dates-one-each (parsed)
   "PARSED, the frames of an older tag parsed for an upgrade, with one right frame of ID3v2.4 for the date and one for the
