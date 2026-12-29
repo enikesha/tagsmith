@@ -451,24 +451,44 @@
        "image/webp")
       (t nil))))
 
+(defun plainly-utf-16le-p (octets start end)
+  "Whether what OCTETS have from START to END, UTF-16 without a byte-order mark, can only be little-endian. It is if that
+way each character is one of Latin or Cyrillic text, and one of them is a digit or a capital that is no character in use the
+other way round, or three of them, not all the same, are of ASCII, Latin-1 or Cyrillic. The four octets of \"一一\" are
+\"NN\" as well, and don't tell."
+  (declare (type octets octets) (type index start end))
+  (let ((telling 0) (first nil) (different-p nil) (sure-p nil))
+    (loop for at from start below (1- end) by 2
+          for code = (u16le octets at)
+          do (cond ((or (<= #x20 code #x7e) (<= #xa0 code #xff) (<= #x400 code #x4ff))
+                    (incf telling)
+                    (if first
+                        (unless (= code first) (setf different-p t))
+                        (setf first code))
+                    (when (find (code-char code) "123456789ABCDEFGHIJKLMTY") (setf sure-p t)))
+                   ;; More letters with marks, and typographic quotes, dashes and dots. Thai is among these the other way round
+                   ((or (<= #x100 code #x24f) (<= #x2010 code #x2026)))
+                   (t (return-from plainly-utf-16le-p nil))))
+    (or sure-p (and (<= 3 telling) different-p))))
+
 (defun utf-16-byte-order (octets start end &optional (fallback :utf-16be))
-  (if (<= (+ start 2) end)
-      (case (u16be octets start)
-        (#xfffe (values :utf-16le t))
-        (#xfeff (values :utf-16be t))
-        (otherwise (values fallback nil)))
-      (values fallback nil)))
+  "The byte order of the UTF-16 that OCTETS hold from START to END, and whether a byte-order mark says so. Without one it is
+FALLBACK, unless the text is plainly little-endian, as some taggers leave the mark out."
+  (let ((mark (if (<= (+ start 2) end) (u16be octets start) 0)))
+    (cond ((= mark #xfffe) (values :utf-16le t))
+          ((= mark #xfeff) (values :utf-16be t))
+          ((plainly-utf-16le-p octets start end) (values :utf-16le nil))
+          (t (values fallback nil)))))
 
 (defun decode-text (octets start end encoding)
   "The text that OCTETS hold from START to END in ENCODING. :UTF-16 takes its byte order from a
-byte-order mark, and is big-endian without one. Octets that don't decode become U+FFFD."
+byte-order mark, and without one is big-endian, or what UTF-16-BYTE-ORDER sees in the text. Octets that don't decode become
+U+FFFD."
   (declare (type octets octets) (type index start end) (type text-encoding encoding))
   (when (eq encoding :utf-16)
-    (setf encoding :utf-16be)
-    (when (<= (+ start 2) end)
-      (let ((bom (u16be octets start)))
-        (cond ((= bom #xFFFE) (setf encoding :utf-16le start (+ start 2)))
-              ((= bom #xFEFF) (setf start (+ start 2)))))))
+    (multiple-value-bind (order mark-p) (utf-16-byte-order octets start end)
+      (setf encoding order)
+      (when mark-p (incf start 2))))
   (when (member encoding '(:utf-16be :utf-16le))
     ;; An odd trailing octet is half a character: drop it rather than fail
     (when (oddp (- end start)) (decf end)))

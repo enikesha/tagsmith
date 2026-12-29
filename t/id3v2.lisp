@@ -203,3 +203,47 @@
     (is (eq :malformed (flac-duration "ID3" 3 0 0 127 127 127 127 (make-array 100 :element-type '(unsigned-byte 8) :initial-element 0)))
         "a tag that says it goes on past the end of the file")
     (is (eq :none (flac-duration tag)) "a tag with nothing after it")))
+
+;;; UTF-16 that says it has a byte-order mark and has none
+
+(defun without-mark (text order)
+  "TEXT in UTF-16 of ORDER, without a byte-order mark."
+  (flexi-streams:string-to-octets
+   text :external-format (flexi-streams:make-external-format :utf-16 :little-endian (eq order :utf-16le))))
+
+(defun read-without-mark (text order)
+  "What is read as the title of a file where TEXT is written so."
+  (with-tagged-mp3 (file (id3v2-tag 3 (list (frame 3 "TIT2" (octets 1 (without-mark text order))))))
+    (tag file "TITLE")))
+
+(test utf-16-without-a-mark-is-read-as-a-tagger-left-it
+  ;; The first frames of a file of Three Mile Pilot's "Another Desert, Another Sea", octet by octet
+  (let ((frames (octets "TALB" 0 0 0 #x37 0 0 1 (without-mark "Another Desert, Another Sea" :utf-16le)
+                        "TPE1" 0 0 0 #x21 0 0 1 (without-mark "Three Mile Pilot" :utf-16le)
+                        "TCON" 0 0 0 #x17 0 0 1 #x41 0 #x6c 0 #x74 0 #x65 0 #x72 0 #x6e 0 #x61 0 #x74 0 #x69 0 #x76 0 #x65 0
+                        "TIT2" 0 0 0 #x0f 0 0 1 #x42 0 #x6f 0 #x6c 0 #x69 0 #x76 0 #x69 0 #x61 0
+                        "TRCK" 0 0 0 5 0 0 1 #x30 0 #x34 0
+                        "TYER" 0 0 0 9 0 0 1 #x31 0 #x39 0 #x39 0 #x37 0)))
+    (with-tagged-mp3 (file (id3v2-tag 3 (list frames)))
+      (loop for (key value) in '(("ALBUM" "Another Desert, Another Sea") ("ARTIST" "Three Mile Pilot") ("GENRE" "Alternative")
+                                 ("TITLE" "Bolivia") ("TRACKNUMBER" "04") ("DATE" "1997"))
+            do (is (equal value (tag file key)) "~A is ~S" key (tag file key)))))
+  (dolist (text '("4" "02" "OK" "See" "Кино" "Dvořák" "Don’t" "Ænima" "Чёрный альбом" "...And Justice for All"))
+    (is (equal text (read-without-mark text :utf-16le)))
+    (is (equal text (read-without-mark text :utf-16be)))))
+
+(test utf-16-without-a-mark-is-big-endian-where-the-text-does-not-tell
+  ;; These are the octets of "N", "NN", "R", "g" and "Rb" in the other order
+  (dolist (text '("一" "一一" "一一一" "刀" "最" "刀戀"))
+    (is (equal text (read-without-mark text :utf-16be))))
+  (dolist (text '("椎名林檎" "上を向いて歩こう" "七" "中" "二〇〇四" "กขค" "각" "Ω" "Музыка 1" "ሀገር" "ا"))
+    (is (equal text (read-without-mark text :utf-16be)))))
+
+(test texts-after-one-without-a-mark-are-of-its-order
+  (with-tagged-mp3 (file (id3v2-tag 4 (list (frame 4 "TPE1" (octets 1 (without-mark "Alice" :utf-16le) 0 0
+                                                                 (without-mark "Rb" :utf-16le))))))
+    (is (equal '("Alice" "Rb") (tag-values file "ARTIST"))))
+  ;; What a mark says counts for the texts after it
+  (with-tagged-mp3 (file (id3v2-tag 4 (list (frame 4 "TPE1" (octets 1 #xfe #xff (without-mark "Alice" :utf-16be) 0 0
+                                                                 (without-mark "一" :utf-16be))))))
+    (is (equal '("Alice" "一") (tag-values file "ARTIST")))))
