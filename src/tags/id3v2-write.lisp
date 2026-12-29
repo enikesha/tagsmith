@@ -984,10 +984,68 @@ non-upgradable frames when *DROP-OBSOLETE-ID3V2-FRAMES* is true; refuses incompa
                                :status status
                                :group group)))))
 
+(defun date-in-text (text)
+  "The first date in TEXT that ID3v2.4 can hold, as long as it is right, or NIL: 1993 of \"1993 [1994]\" and of \"1993-13\"."
+  (flet ((digit-at-p (index) (and (< -1 index (length text)) (char<= #\0 (char text index) #\9))))
+    (loop for start from 0 to (- (length text) 4)
+          when (and (find (char text start) "12") (not (digit-at-p (1- start))))
+            do (loop for length in '(19 16 13 10 7 4)
+                     for end = (+ start length)
+                     when (and (<= end (length text))
+                               (or (= length 4) (not (digit-at-p end)))
+                               (id3v2-date-text-p (subseq text start end) 4))
+                       do (return-from date-in-text (subseq text start end))))))
+
+(defun best-effort-date (texts-of new-id old-id &optional day-id time-id)
+  "One date out of an older tag's frames, or NIL if none of them says one. TEXTS-OF answers the texts of the frames of an id,
+the last first, as the last counts in READ-ID3V2-TAGS. OLD-ID is what tags of these versions have nearly always; it wins over
+NEW-ID, ID3v2.4's own frame that programs have put beside it, unless that one only says the same date more exactly. DAY-ID
+(DDMM) and TIME-ID (HHMM) go with a year of OLD-ID, as far as they are right."
+  (flet ((date (id) (some #'date-in-text (funcall texts-of id)))
+         (with-digits (date id format)
+           ;; DATE with the two pairs of digits that a frame ID has, or DATE alone
+           (or (loop for text in (funcall texts-of id)
+                     for longer = (when (and (= (length text) 4) (every #'digit-char-p text))
+                                    (format nil format date (subseq text 0 2) (subseq text 2)))
+                     when (and longer (id3v2-date-text-p longer 4)) return longer)
+               date)))
+    (let ((old (date old-id)) (new (date new-id)))
+      (when (and old day-id (= (length old) 4)) (setf old (with-digits old day-id "~A-~*~A-~2:*~A")))
+      (when (and old time-id (= (length old) 10)) (setf old (with-digits old time-id "~AT~A:~A")))
+      (if (and old new (> (length new) (length old)) (string= old new :end2 (length old)))
+          new
+          (or old new)))))
+
+(defun make-dates-one-each (parsed)
+  "PARSED, the frames of an older tag parsed for an upgrade, with one right frame of ID3v2.4 for the date and one for the
+original date, each in place of the first frame about it; none if there is no telling."
+  (dolist (ids '(("TDRC" "TYER" "TDAT" "TIME") ("TDOR" "TORY")) parsed)
+    (flet ((of-id (id)
+             (remove id parsed :key #'id3v2-parsed-upgrade-frame-target-id :test-not #'string=)))
+      (let ((first (find-if (lambda (entry) (member (id3v2-parsed-upgrade-frame-target-id entry) ids :test #'string=)) parsed)))
+        (when first
+          (let ((date (apply #'best-effort-date
+                             (lambda (id) (loop for entry in (reverse (of-id id))
+                                                append (frame-texts (id3v2-parsed-upgrade-frame-frame entry))))
+                             ids)))
+            (setf parsed
+                  (loop for entry in parsed
+                        if (not (member (id3v2-parsed-upgrade-frame-target-id entry) ids :test #'string=)) collect entry
+                          else if (and date (eq entry first))
+                                 collect (make-id3v2-parsed-upgrade-frame
+                                          :target-id (first ids)
+                                          :status (id3v2-parsed-upgrade-frame-status entry)
+                                          :group (id3v2-parsed-upgrade-frame-group entry)
+                                          :payload (concatenate 'octets #(3) (encode-utf-8 date) #(0)))))))))))
+
+(defun parse-id3v2-frames-for-upgrade (raw-frames source-version)
+  (let ((parsed (remove nil (mapcar (lambda (raw) (parse-id3v2-frame-for-upgrade raw source-version)) raw-frames))))
+    (if *best-effort-dates* (make-dates-one-each parsed) parsed)))
+
 (defun upgrade-id3v2-frame-list-to-v24 (raw-frames source-version)
   "Upgrade RAW-FRAMES (a list of complete raw frame byte vectors from SOURCE-VERSION 2 or 3)
 to a list of ID3v2.4 frame byte vectors, preserving untouched frames and order."
-  (let ((parsed (remove nil (mapcar (lambda (raw) (parse-id3v2-frame-for-upgrade raw source-version)) raw-frames)))
+  (let ((parsed (parse-id3v2-frames-for-upgrade raw-frames source-version))
         (tyer-list nil) (tdat-list nil) (time-list nil) (tdrc-list nil)
         (tory-list nil) (tdor-list nil))
     (dolist (p parsed)

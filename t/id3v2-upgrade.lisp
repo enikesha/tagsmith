@@ -576,6 +576,73 @@
            (flac-bytes (octets v23-rbuf (file-octets (fixture "flac-16-44.flac")))))
       (upgrade-test-refusal flac-bytes nil :type "flac" :upgrade-id3v2 t))))
 
+;; Each of these is refused without :BEST-EFFORT-DATES
+(test id3v2-upgrade-best-effort-dates-opt-in
+  (let ((mp3 (file-octets (fixture "mp3-mono-bare.mp3"))))
+    (loop
+      for (dates date original) in
+      '(;; The same twice
+        ((("TYER" "1979") ("TDRC" "1979")) ("1979") ())
+        ((("TYER" "2016") ("TYER" "2016")) ("2016") ())
+        ((("TYER" "1997") ("TORY" "1997-06") ("TDOR" "1997-06")) ("1997") ("1997-06"))
+        ;; Different: the frame of the tag's own version wins, whichever comes first
+        ((("TYER" "1979") ("TDRC" "2004")) ("1979") ())
+        ((("TDRC" "2004") ("TYER" "1979") ("TDAT" "0111")) ("1979-11-01") ())
+        ((("TORY" "1990") ("TDOR" "1995-02")) () ("1990"))
+        ((("TORY" "1990") ("TORY" "1991")) () ("1991"))
+        ((("TYER" "1999") ("TYER" "2000")) ("2000") ())
+        ;; The same, more exactly
+        ((("TYER" "1979") ("TDRC" "1979-03-02")) ("1979-03-02") ())
+        ((("TYER" "1979") ("TDAT" "0203") ("TDRC" "1979")) ("1979-03-02") ())
+        ;; Text around it, or none of use
+        ((("TYER" "1993 [1994]")) ("1993") ())
+        ((("TYER" "circa 1999")) ("1999") ())
+        ((("TYER" "1993-1994")) ("1993") ())
+        ((("TYER" "07/06/1993")) ("1993") ())
+        ((("TYER" "xxxx") ("TDRC" "1979")) ("1979") ())
+        ((("TYER" "1979") ("TYER" "")) ("1979") ())
+        ((("TYER" "xxxx")) () ())
+        ((("TYER" "")) () ())
+        ;; Days and times
+        ((("TYER" "1988") ("TDAT" "0")) ("1988") ())
+        ((("TYER" "1988") ("TDAT" "9999")) ("1988") ())
+        ((("TYER" "1988") ("TIME" "1200")) ("1988") ())
+        ((("TYER" "1988") ("TDAT" "0111") ("TIME" "2599")) ("1988-11-01") ())
+        ((("TDAT" "0111")) () ()))
+      for bytes = (octets (id3v2-tag 3 (append (list (frame 3 "TIT2" (text-frame 0 "Title")))
+                                               (loop for (id text) in dates collect (frame 3 id (text-frame 0 text)))
+                                               (list (frame 3 "TPE1" (text-frame 0 "Artist")))))
+                          mp3)
+      do (upgrade-test-refusal bytes '(("GENRE" "Rock" "Metal")) :upgrade-id3v2 :if-needed)
+         (with-temporary-file (path bytes :type "mp3")
+           (let ((file (tagsmith:update-tags path '(("GENRE" "Rock" "Metal")) :upgrade-id3v2 :if-needed :best-effort-dates t)))
+             (is (equal '(4) (tagsmith:audio-file-id3v2-versions file)))
+             (is (equal date (coerce (tagsmith:tag-values file "DATE") 'list)) "~S: ~S" dates (tagsmith:tag-values file "DATE"))
+             (is (equal original (coerce (tagsmith:tag-values file "ORIGINALDATE") 'list)) "~S" dates)
+             (is (equal "Title" (tagsmith:tag file "TITLE")))
+             (is (equal "Artist" (tagsmith:tag file "ARTIST")))
+             (is (equalp mp3 (upgrade-test-audio-tail path))))
+           ;; And what the caller writes counts, whatever was there
+           (is (equal "2001-02-03" (tagsmith:tag (tagsmith:update-tags path '(("DATE" "2001-02-03"))) "DATE")))))
+    ;; A patch with one of two dates that contradict each other
+    (let ((bytes (octets (id3v2-tag 3 (list (frame 3 "TYER" (text-frame 0 "1979")) (frame 3 "TDRC" (text-frame 0 "2004")))) mp3)))
+      (dolist (date '("1979" "2004"))
+        (with-temporary-file (path bytes :type "mp3")
+          (let ((file (tagsmith:update-tags path (list (list "DATE" date) '("MOOD" "Calm"))
+                                            :upgrade-id3v2 :if-needed :best-effort-dates t)))
+            (is (equal (list date) (coerce (tagsmith:tag-values file "DATE") 'list)))))))
+    ;; Right dates come out as without it
+    (let* ((bytes (octets (id3v2-tag 3 (list (frame 3 "TYER" (text-frame 0 "1999")) (frame 3 "TDAT" (text-frame 0 "0111"))
+                                             (frame 3 "TIME" (text-frame 0 "1230")) (frame 3 "TORY" (text-frame 0 "1990"))))
+                          mp3))
+           (results (loop for best-effort in '(nil t)
+                          collect (with-temporary-file (path bytes :type "mp3")
+                                    (let ((file (tagsmith:update-tags path nil :upgrade-id3v2 t :best-effort-dates best-effort)))
+                                      (list (tagsmith:tag file "DATE") (tagsmith:tag file "ORIGINALDATE")))))))
+      (is (equal '(("1999-11-01T12:30" "1990") ("1999-11-01T12:30" "1990")) results)))
+    (with-temporary-file (path mp3 :type "mp3")
+      (signals tagsmith:unsupported-tag-update (tagsmith:update-tags path nil :best-effort-dates :maybe)))))
+
 (test id3v2-upgrade-drop-obsolete-frames-opt-in
   (let ((mp3 (file-octets (fixture "mp3-mono-bare.mp3"))))
     ;; ID3v2.2 with obsolete RVA / EQU / TSI / TRD / LNK: refused by default, dropped when opted in

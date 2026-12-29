@@ -167,7 +167,18 @@ CAF, DSF, DFF, FLAC, and APE-tagged formats. Upgrades convert frame headers, fla
 embedded `CHAP`/`CTOC` sub-frames while preserving untouched frames, artwork, and audio bytes; tags
 containing frames without a lossless ID3v2.4 mapping (such as unknown v2.2 3-character frames,
 `CRM`, `LNK`, `EQUA`/`EQU`, `RVAD`/`RVA`, `TRDA`/`TRD`, `TSIZ`/`TSI`, or malformed/conflicting date
-frames) are refused with `unsupported-tag-update`. Custom `TXXX`/`TXX` keys must round-trip as ID3v2
+frames) are refused with `unsupported-tag-update`.
+
+`:best-effort-dates t` has an upgrade clean up dates instead of refusing them, for callers that would rather write the
+file than keep every word of its old dates. Without it any of these refuses the update:
+
+- `TYER` beside `TDRC`, or `TORY` beside `TDOR`: the older frame wins, as tags of these versions nearly always have it.
+  If the other one says the same date more exactly, that one is kept.
+- several frames of one kind: the last with a date in it counts, as in reading
+- a year with text around it (`1993 [1994]`): the first date in the text is kept
+- a day or time that isn't one, or without a year: it is dropped, and a text without any year is too
+
+Custom `TXXX`/`TXX` keys must round-trip as ID3v2
 descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another
 key). Unsupported or encrypted layouts are refused. ID3v2.2 whole-tag-compressed tags are unsupported:
 the format does not define a compression scheme. Refusal leaves the source unchanged.

@@ -23,6 +23,7 @@
 
 (defvar *id3v2-version-upgrade-retry* nil)
 (defvar *drop-obsolete-id3v2-frames* nil)
+(defvar *best-effort-dates* nil)
 
 (defun id3v2-version-unsupported (reason &optional key)
   (when *id3v2-version-upgrade-retry*
@@ -36,6 +37,10 @@
 (defun check-drop-obsolete-id3v2-frames-option (drop-obsolete)
   (unless (member drop-obsolete '(nil t))
     (unsupported-update "Invalid :drop-obsolete-id3v2-frames option; expected NIL or T")))
+
+(defun check-best-effort-dates-option (best-effort)
+  (unless (member best-effort '(nil t))
+    (unsupported-update "Invalid :best-effort-dates option; expected NIL or T")))
 
 (defun update-conflict (reason &optional key)
   (error 'tag-update-conflict :path *tag-update-path* :reason reason :key key))
