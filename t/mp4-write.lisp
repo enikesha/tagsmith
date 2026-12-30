@@ -1457,8 +1457,9 @@
                      (is (equalp rest (let ((now (file-octets path))) (subseq now (- (length now) (length rest)))))))
             ;; The offsets of the sound have moved with it
             (with-temporary-file (plain bytes :type "m4a")
-              (is (equal (- (first (mp4-test-chunk-offsets plain)) (first (first (mp4-test-media plain))))
-                         (- (first (mp4-test-chunk-offsets path)) (first (first (mp4-test-media path)))))))))))
+              (flet ((into-media (file)
+                       (- (first (nth-value 1 (mp4-test-chunk-offsets file))) (first (first (mp4-test-media file))))))
+                (is (= (into-media plain) (into-media path)))))))))
     ;; A file cut off isn't such a one
     (let ((early (mp4-test-early-movie "aac.m4a" 0)))
       (dolist (bad (list (subseq early 0 (- (length early) 40))
