@@ -195,8 +195,10 @@ tag itself has too. Anything else is still refused, such as other texts, a pictu
   tag's end. Many readers stop at such a frame. Tagsmith's steps over it, with or without the option
 - the rest of an older tag right behind the last frame: the end of one frame, then whole ones and perhaps one cut off, all of
   kinds that the tag itself has, or `PRIV`, and empty space after them. Their contents may differ from the tag's own
+- in ID3v2.3 and 2.4, up to nine octets right behind the last frame, fewer than a frame's header has, with only empty space
+  after them
 
-Encrypted frames and octets that are no frames are still refused.
+Encrypted frames and any other octets that are no frames are still refused.
 
 Custom `TXXX`/`TXX` keys must round-trip as ID3v2
 descriptions (valid Unicode without NUL, no leading or trailing spaces, and not mapped to another

@@ -316,10 +316,16 @@ must end in empty space: sound that a wrong tag size covers would go on to its e
            (loop for first from (1+ at) to (min (+ at +longest-cut-id3v2-frame+) (1- size))
                    thereis (older-from-p first))))))
 
+(defun stray-octets-p (body at)
+  "Whether what is in BODY from AT on, right behind a tag's last frame of ID3v2.3 or 2.4, is shorter than a frame's header and has
+only empty space after it: whatever it is, it can't be a frame."
+  (let* ((size (length body)) (last (position-if #'plusp body :start at :from-end t)))
+    (and last (< (- last at) 9) (>= (- size last 1) +shortest-id3v2-padding+))))
+
 (defun without-unusable-id3v2-frames (body version flags)
   "BODY, the octets of a tag after its header, without the frames of ID3v2.3 or 2.4 whose id is none, like `date', when whole
-ones or the tag's end follow, and without what OLDER-ID3V2-FRAMES-P finds. BODY itself is answered when there are none, when
-anything else is wrong, and when a text after such a frame is there before it too, as either may be the older one."
+ones or the tag's end follow, and without what OLDER-ID3V2-FRAMES-P or STRAY-OCTETS-P finds. BODY itself is answered when there
+are none, when anything else is wrong, and when a text after such a frame is there before it too, as either may be the older one."
   (let* ((size (length body)) (at (id3v2-frames-start body version flags)) (kept-from 0) (kept '()) (ids '()))
     (flet ((give-up () (return-from without-unusable-id3v2-frames body))
            (frame-end (offset)
@@ -339,7 +345,7 @@ anything else is wrong, and when a text after such a frame is there before it to
                              (or (= end size) (zerop (aref body end)) (frame-id-p body end 4)))
                         (push (subseq body kept-from at) kept)
                         (setf at end kept-from end))
-                       ((older-id3v2-frames-p body at ids)
+                       ((or (older-id3v2-frames-p body at ids) (and ids (stray-octets-p body at)))
                         (push (subseq body kept-from at) kept)
                         (setf at size kept-from size))
                        (t (give-up))))))
