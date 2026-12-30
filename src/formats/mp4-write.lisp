@@ -531,8 +531,28 @@ SOURCE-REPLACEMENTs needed to keep their absolute file offsets valid after shift
                                              append (mp4-new-item-segments key values))
                                        (mp4-covr-item-segments pictures)))))))
 
+(defparameter +mp4-top-atoms+
+  '("ftyp" "styp" "pdin" "moov" "moof" "mfra" "mdat" "free" "skip" "wide" "uuid" "udta" "meta" "sidx" "ssix" "emsg" "prft")
+  "The atoms that a file is made of. One of them that doesn't fit is a file cut off.")
+
+(defun mp4-top-atoms (source)
+  "The atoms SOURCE is made of. What some programs leave behind the last one, once the movie and its media are there, whole, and
+which is no atom, isn't among them: it stays as it is."
+  (let ((size (source-size source)) (offset 0) (atoms '()))
+    (loop while (< offset size)
+          do (let ((atom (read-atom source offset size)))
+               (cond (atom (push atom atoms) (setf offset (atom-end atom)))
+                     ((and (find "moov" atoms :key #'atom-type :test #'equal)
+                           (find "mdat" atoms :key #'atom-type :test #'equal)
+                           (not (and (<= (+ offset 8) size)
+                                     (member (latin-1-text (read-octets source (+ offset 4) 4) 0 4) +mp4-top-atoms+
+                                             :test #'equal))))
+                      (return))
+                     (t (malformed "Invalid atom boundary at ~D" offset)))))
+    (nreverse atoms)))
+
 (defun plan-mp4-tag-update (source file patch &optional pictures pictures-supplied-p)
-  (let* ((top (strict-child-atoms source (make-atom "" 0 0 (source-size source))))
+  (let* ((top (mp4-top-atoms source))
          (movies (remove "moov" top :key #'atom-type :test-not #'equal)))
     (unless (= (length movies) 1) (unsupported-update "MP4 requires exactly one movie"))
     (let* ((moov (first movies))

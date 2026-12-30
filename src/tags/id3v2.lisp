@@ -173,8 +173,8 @@ unsynchronised. FILE-OFFSET is where START is in the file, when the content is t
 
 ;;; Slips of other programs that can be told for sure and put right without losing anything
 
-(defun id3v22-id-in-v23 (body offset)
-  "The ID3v2.3 id for the frame at OFFSET, if that has the ID3v2.2 one with a NUL after it, as iTunes wrote some."
+(defun id3v22-id-with-nul (body offset)
+  "The four-character id for the frame at OFFSET, if that has the ID3v2.2 one with a NUL after it, as iTunes wrote some."
   (when (and (frame-id-p body offset 3) (zerop (aref body (+ offset 3))))
     (gethash (latin-1-text body offset (+ offset 3)) +id3v22-frame-ids+)))
 
@@ -215,7 +215,7 @@ its name and version with a space after them, again and again up to the tag's en
 
 (defun repaired-id3v2-body (body version start)
   "BODY, the octets of a tag after its header, whose frames begin at START, with what other programs
-are known to do wrong put right where nothing is lost by it: ID3v2.2 ids in an ID3v2.3 tag, MP3ext's
+are known to do wrong put right where nothing is lost by it: ID3v2.2 ids in a later tag, MP3ext's
 name in the padding, NULs between two frames, an empty frame whose id is none, and a plain number as an
 ID3v2.4 frame's data length indicator. It keeps its length.
 The second value is true if frames have moved in it.
@@ -230,7 +230,7 @@ a gap is there before it too: those may be left over from an older tag."
          (corrections '())              ; (offset . octets)
          (ids '()) (gap-p nil))
     (labels ((give-up () (return-from repaired-id3v2-body body))
-             (new-id (offset) (and (= version 3) (id3v22-id-in-v23 body offset)))
+             (new-id (offset) (and (>= version 3) (id3v22-id-with-nul body offset)))
              (frame-at-p (offset)
                (and (<= (+ offset header-length) end)
                     (or (frame-id-p body offset id-length) (new-id offset))))

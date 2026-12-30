@@ -1440,3 +1440,31 @@
         (is (eq t changed))
         (is (equal "iTunes Title" (tag file "TITLE"))))
       (is (not (null (search mdta-meta (file-octets path))))))))
+
+(test mp4-octets-behind-the-last-atom-stay
+  ;; RealNetworks' programs put notes of their own there, 256 octets that begin like this
+  (let ((notes (octets "RLTP=||57|30|50||||110:-3:50:30:30::0:-2|" (make-array 200 :initial-element 0)))
+        (text (make-string 9000 :initial-element #\x)))
+    (dolist (bytes (list (file-octets (fixture "aac.m4a")) (mp4-test-early-movie "aac.m4a" 0) (mp4-test-early-movie "alac.m4a" 4096)))
+      (dolist (rest (list notes (octets 1 2 3) (zeros 7)))
+        (with-temporary-file (path (octets bytes rest) :type "m4a")
+          (let ((media (mp4-test-media-payloads path)))
+            ;; A short text and one that has to move the media
+            (loop for value in (list "Dub" text)
+                  for file = (tagsmith:update-tags path (list (list "GENRE" "Rock") (list "COMMENT" value)))
+                  do (is (equal value (tag file "COMMENT")))
+                     (is (equalp media (mp4-test-media-payloads path)))
+                     (is (equalp rest (let ((now (file-octets path))) (subseq now (- (length now) (length rest)))))))
+            ;; The offsets of the sound have moved with it
+            (with-temporary-file (plain bytes :type "m4a")
+              (is (equal (- (first (mp4-test-chunk-offsets plain)) (first (first (mp4-test-media plain))))
+                         (- (first (mp4-test-chunk-offsets path)) (first (first (mp4-test-media path)))))))))))
+    ;; A file cut off isn't such a one
+    (let ((early (mp4-test-early-movie "aac.m4a" 0)))
+      (dolist (bad (list (subseq early 0 (- (length early) 40))
+                         (octets early (u32 5000) "mdat" (zeros 90))
+                         (octets early (u32 5000) "moof" (zeros 90))
+                         (octets (subseq early 0 28) notes)))
+        (with-temporary-file (path bad :type "m4a")
+          (signals error (tagsmith:update-tags path '(("GENRE" "Rock"))))
+          (is (equalp bad (file-octets path))))))))

@@ -208,7 +208,7 @@ the format does not define a compression scheme. Refusal leaves the source uncha
 Some programs are known to write ID3v2 and APE tags wrongly in ways that can be told for sure. These
 are read as they were meant, and are put right when the tag is written, as nothing is lost by it:
 
-- ID3v2.2 frame ids with a NUL after them in an ID3v2.3 tag (iTunes: `TCP`, `TSS`)
+- ID3v2.2 frame ids with a NUL after them in an ID3v2.3 or 2.4 tag (iTunes: `TCP`, `TSS`)
 - the name that MP3ext fills a tag's padding with
 - NULs between two ID3v2 frames, and a frame without content whose id is none, when every frame after
   them is whole and no text frame there is in the tag before them too
@@ -232,7 +232,8 @@ layouts resize the movie, update `stco`/`co64` chunk offsets for every affected 
 relocate `moof/traf/tfhd` `base_data_offset` and `mfra/tfra` `moof_offset` entries. Encrypted
 (`enca`/`encv`/`sinf`/`pssh`), externally referenced, and layouts containing unknown or
 unsupported offset-bearing structures (such as `saio`, `iloc`, pre-`moov` `sidx`, or
-unrecognized top-level/container atoms when media would move) are refused. Track and disc
+unrecognized top-level/container atoms when media would move) are refused. Octets that are no atom, behind
+the last one of a file whose movie and media are whole, stay where they are. Track and disc
 positions and other numeric fields accept canonical values up to 65535. `COMPILATION` and
 `GAPLESSPLAYBACK` accept a single `0` or `1`. TagLib C++ 2.0.2 misreads BPM values above 32767.
 

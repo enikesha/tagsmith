@@ -885,6 +885,10 @@ without an upgrade, and its audio."
     (check-id3v2-repaired (tagged 3 (title) (frame 3 (octets "TCP" 0) (text-frame 0 "1"))
                                   (frame 3 (octets "TSS" 0) (text-frame 0 "GarageBand")) (artist))
                           '(("TITLE" . "One") ("ARTIST" . "Two") ("COMPILATION" . "1") ("ENCODING" . "GarageBand")))
+    ;; and in ID3v2.4
+    (check-id3v2-repaired (tagged 4 (frame 4 "TIT2" (text-frame 3 "One")) (frame 4 (octets "TT1" 0) (text-frame 3 "About them"))
+                                  (frame 4 (octets "TSS" 0) (text-frame 3 "GarageBand")) (frame 4 "TPE1" (text-frame 3 "Two")))
+                          '(("TITLE" . "One") ("WORK" . "About them") ("ENCODING" . "GarageBand") ("ARTIST" . "Two")))
     ;; NULs between frames, and a frame that is none and empty; what comes after has moved, a cover too
     (dolist (gap (list (zeros 5) (zeros 300) (octets #xff #xff #x90 #x64 0 0 0 0 0 0)))
       (check-id3v2-repaired (tagged 3 (title) gap (artist) (cover)) '(("TITLE" . "One") ("ARTIST" . "Two")) :pictures 1)
@@ -916,6 +920,7 @@ without an upgrade, and its audio."
     ;; Not these: something would be lost, or can't be told
     (dolist (bad (list (tagged 3 (title) (frame 3 "Date" (text-frame 0 "1975")) (artist)) ; an unknown one with content
                        (tagged 3 (title) (frame 3 (octets "QQQ" 0) (text-frame 0 "1")) (artist))
+                       (tagged 4 (frame 4 "TIT2" (text-frame 3 "One")) (frame 4 (octets "QQQ" 0) (text-frame 3 "1")))
                        (tagged 3 (title) (zeros 5) (frame 3 "TIT2" (text-frame 0 "Older")))
                        (tagged 3 (title) (octets #xff #xff #x90 #x64 0 0 0 0 0 0) (title))
                        (tagged 3 (title) (zeros 3) (octets "PeakValue") (artist))
